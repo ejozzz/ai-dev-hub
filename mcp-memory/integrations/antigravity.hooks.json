@@ -1,0 +1,36 @@
+{
+  "private-mcp-memory": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" antigravity SessionStart",
+        "timeout": 20
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" antigravity PreInvocation",
+        "timeout": 20
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" antigravity PostToolUse",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" antigravity Stop",
+        "timeout": 20
+      }
+    ]
+  }
+}

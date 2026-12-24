@@ -1,0 +1,112 @@
+# ==============================================================================
+# Comprehensive .gitignore for ai-mcp-assistant (context-system)
+# ==============================================================================
+
+# Node / Frontend (ai-dev-hub)
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.npm
+.yarn/
+.vite/
+*.log
+
+# Rust & Tauri (ai-dev-hub/src-tauri)
+target/
+**/src-tauri/target/
+
+# Python (mcp servers, harnesses, connectors)
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+develop-eggs/
+eggs/
+.eggs/
+parts/
+var/
+sdist/
+build/
+dist/
+*.manifest
+
+# Python Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# Pytest, Testing & Hypothesis caches
+.pytest_cache/
+.hypothesis/
+htmlcov/
+.tox/
+.coverage
+.coverage.*
+*.cover
+coverage.xml
+
+# Local indexing & vector store databases
+.code-context/
+chroma_db/
+*.chroma/
+
+# Local SQLite databases & temporary logs
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+logs/
+*.log
+
+# Internal / Domain-specific tools
+fos-diagnostics/
+code-context/docs/presentations/
+code-context/docs/flows/
+code-context/docs/db-ingestion-assessment.md
+code-context/eval/last_report.md
+
+# AI Agent Configs, Rules & IDE Assistants
+.agents/
+.claude/
+.cursor/
+.github/copilot-instructions.md
+.windsurfrules
+AGENT_ROSTER.md
+CLAUDE.md
+codeindexer.md
+
+# Playwright & UI harness test capture artifacts
+test_outputs/
+playwright-report/
+test-results/
+preview_*.png
+theme_duo_*.png
+state_strip_*.png
+colorblind_*.png
+
+# PyInstaller frozen binary output folders
+**/dist/
+**/build/
+
+# Secrets and environment configs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+
+# Editor temporary files
+*.swp
+*.swo
+*~

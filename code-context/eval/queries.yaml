@@ -1,0 +1,44 @@
+# Golden queries against tests/fixtures/mini_repo (Addendum A.11 starter set).
+# type: symbol | semantic | graph
+# must_hit: list of "path" or "path:line" or "Qualified.Name" that a correct answer
+#           must surface in the top-k results.
+
+- q: "hash_password"
+  type: symbol
+  must_hit: ["auth/passwords.py"]
+
+- q: "SessionManager"
+  type: symbol
+  must_hit: ["auth/session.py"]
+
+- q: "where is a password hashed?"
+  type: semantic
+  must_hit: ["auth.passwords.hash_password"]
+
+- q: "how is a session token refreshed?"
+  type: semantic
+  must_hit: ["auth.session.SessionManager.refresh"]
+
+- q: "verify a password against an expected value"
+  type: semantic
+  must_hit: ["auth.passwords.verify_password"]
+
+- q: "register a CLI command"
+  type: semantic
+  must_hit: ["cli.registry.register_command"]
+
+- q: "log a user in"
+  type: semantic
+  must_hit: ["auth.session.login"]
+
+- q: "who calls hash_password"
+  type: graph
+  must_hit: ["auth.session.login"]
+
+- q: "callees of login"
+  type: graph
+  must_hit: ["auth.passwords.hash_password"]
+
+- q: "handle a login request in the web layer"
+  type: semantic
+  must_hit: ["web.handlers.handleLogin"]

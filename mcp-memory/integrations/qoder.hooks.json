@@ -1,0 +1,59 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" qoder SessionStart",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" qoder UserPromptSubmit",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" qoder PostToolUse",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" qoder PostToolUseFailure",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" qoder Stop",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Private memory SessionStart",
+      "trigger": "SessionStart",
+      "action": {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" kiro SessionStart"
+      },
+      "timeout": 20
+    },
+    {
+      "name": "Private memory PromptSubmit",
+      "trigger": "PromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" kiro PromptSubmit"
+      },
+      "timeout": 20
+    },
+    {
+      "name": "Private memory PostToolUse",
+      "trigger": "PostToolUse",
+      "action": {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" kiro PostToolUse"
+      },
+      "timeout": 20
+    },
+    {
+      "name": "Private memory Stop",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" kiro Stop"
+      },
+      "timeout": 20
+    }
+  ]
+}

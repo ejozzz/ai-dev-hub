@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to AI Dev Hub are documented here. This project follows
+[Semantic Versioning](https://semver.org/). Bump with `npm run release:minor`
+(or `:patch` / `:major`), which keeps `package.json` and `tauri.conf.json` in
+sync, updates this file, commits, and tags the release.
+
+
+
+
+
+
+## [0.8.0] - 2026-10-20
+
+Added the mcp-log-reader as a sixth independent managed engine: ingest multi-zip incident archives into a local cache and run native-ripgrep (bundled rg.exe) triage, trace search, incident-window slicing, and tailing. Frozen and bundled into the installer; added to the MCP config generator.
+
+## [0.7.0] - 2026-10-14
+
+Added Cognitive Memory Engine (persistent developer style, mistake guardrails, cross-project recall), resolved blank-screen rendering crash, and added global ErrorBoundary.
+
+## [0.5.0] - 2026-10-06
+
+Added Windows Server Connector as a fifth independent managed engine (WinRM): IIS sites/app pools, Event Viewer, services, log tail, and full control via confirm-gated PowerShell/service/app-pool actions. Added to the MCP config generator. Frozen and bundled into the installer.
+
+## [0.4.0] - 2026-10-06
+
+Multi-engine MCP config generator (code-context, RHEL, DB Connector), moved to Settings > MCP Config. Generates the correct per-engine snippet (bundled frozen exe or dev venv -m module) so IDE configs connect without hand-editing.
+
+## [0.3.0] - 2026-10-06
+
+Added the read-only Oracle DB Connector as a third independent managed engine (connect, browse schema, run guarded SELECT-only queries), frozen and bundled into the installer. Added one-command version bumping (release:patch/minor/major) with CHANGELOG and git tags.
+
+## [0.2.0] - 2026-10-05
+Added the RHEL MCP server as a second, fully independent managed engine
+alongside code-context, then froze and bundled it into the installer so the app
+ships it with no Python required.
+
+## [0.1.0] - 2026-10-05
+Initial release: the hub manages the bundled code-context MCP engine — start/stop
+the engine, index repositories, view status, and generate IDE MCP config. The
+GitLab module (MR browsing, Compare workbench, Release Audit) is included.

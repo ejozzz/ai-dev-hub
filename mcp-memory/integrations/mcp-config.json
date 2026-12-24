@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "mcp-memory": {
+      "command": "C:\\path\\to\\ai-mcp-assistant\\code-context\\.venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\server_entry.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}

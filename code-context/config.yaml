@@ -1,0 +1,28 @@
+repo_roots: ["."]                  # supports multiple repos, one DB each
+languages: [python, javascript, typescript, java, csharp, view, doc]  # view=.cshtml/.vue/.html; doc=.md/.txt (UR/CR/SRS)
+ignore: ["*.min.js", "dist/", "vendor/", "migrations/", ".code-context/"]  # extra, on top of .gitignore
+
+embedder:
+  model: "sentence-transformers/all-MiniLM-L6-v2"
+  device: "cpu"                    # "cuda" if available
+  batch_size: 128
+  normalize: true                  # enables inner-product kNN
+
+retrieval:
+  top_k: 8
+  vec_candidates: 24
+  bm25_candidates: 24
+
+repomap_budget_tokens: 600
+
+index:
+  max_file_bytes: 1500000
+  max_error_ratio: 0.3
+
+sync:
+  debounce_seconds: 2
+  watch: true
+  lock_timeout_seconds: 30
+
+eval:
+  queries_file: eval/queries.yaml

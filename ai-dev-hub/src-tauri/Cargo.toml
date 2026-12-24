@@ -1,0 +1,28 @@
+[package]
+name = "ai-dev-hub"
+version = "0.1.0"
+description = "Local desktop hub for the code-context MCP engine"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "ai_dev_hub_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "macros", "time", "sync"] }
+directories = "5"
+thiserror = "1"
+# GitLab module (G0): secure token storage + API client
+keyring = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

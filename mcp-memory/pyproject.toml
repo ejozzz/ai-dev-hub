@@ -1,0 +1,25 @@
+[project]
+name = "mcp-memory"
+version = "0.2.0"
+description = "Private offline agent memory with evidence, revision history and host hook adapters."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = ["fastmcp>=4.0.3,<5", "pydantic>=2.0,<3", "pydantic-settings>=2.0,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0,<10"]
+semantic = ["sentence-transformers>=3.0,<6"]
+
+[project.scripts]
+mcp_memory = "mcp_memory.server:main"
+mcp-memory-admin = "mcp_memory.cli:main"
+mcp-memory-hook = "mcp_memory.hooks:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

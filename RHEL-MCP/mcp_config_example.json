@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "rhel-mcp": {
+      "command": "C:\\path\\to\\RHEL-MCP\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "rhel_mcp.server"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}

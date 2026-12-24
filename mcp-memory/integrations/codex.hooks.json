@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" codex SessionStart",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" codex UserPromptSubmit",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" codex PostToolUse",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd.exe /d /c call \"C:\\path\\to\\ai-mcp-assistant\\mcp-memory\\integrations\\run-hook.cmd\" codex Stop",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

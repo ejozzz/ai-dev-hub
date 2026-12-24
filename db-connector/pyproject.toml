@@ -1,0 +1,20 @@
+[project]
+name = "db-connector"
+version = "0.1.0"
+description = "Read-only Oracle database MCP server for justifying source code against table data"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2.0.0",
+    "oracledb>=2.0.0",
+    "cryptography>=42.0.0",
+    "pydantic>=2.0.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.scripts]
+db-connector = "db_connector.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

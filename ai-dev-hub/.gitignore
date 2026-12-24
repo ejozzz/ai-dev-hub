@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vite/
+src-tauri/target/
+*.log
+.DS_Store
+# Bundled frozen engine (906MB PyInstaller build) — regenerated, never committed
+src-tauri/resources/
