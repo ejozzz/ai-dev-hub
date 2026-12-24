@@ -77,15 +77,22 @@ jobs:
             Push-Location (Join-Path $root $Folder)
             try {
               & $py -m pip install --upgrade pip
+              if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed for $ResourceName" }
               if ($Folder -eq "code-context") {
                 # Install CPU-only PyTorch so we don't pull multi-GB CUDA wheels.
                 & $py -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+                if ($LASTEXITCODE -ne 0) { throw "torch install failed for $ResourceName" }
               }
-              & $py -m pip install -e . pyinstaller
+              # Install typer alongside pyinstaller because mcp.cli calls sys.exit(1) during
+              # PyInstaller collect_all("mcp") if typer is missing.
+              & $py -m pip install -e . pyinstaller typer
+              if ($LASTEXITCODE -ne 0) { throw "pip install failed for $ResourceName" }
               if ($PreCmd) {
                 Invoke-Expression $PreCmd
+                if ($LASTEXITCODE -ne 0) { throw "PreCmd failed for $ResourceName" }
               }
               & $pyi $Spec --noconfirm
+              if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for $ResourceName" }
               $src = Join-Path (Get-Location).Path "dist\$DistName"
               $dst = Join-Path $resDir $ResourceName
               if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
