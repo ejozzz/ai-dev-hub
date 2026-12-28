@@ -3,6 +3,7 @@
 use tokio::sync::Mutex;
 
 use crate::engine::Supervisor;
+use crate::rhel_pty::PtyManager;
 
 pub struct AppState {
     pub supervisor: Mutex<Supervisor>,
@@ -26,6 +27,8 @@ pub struct AppState {
     /// Owns its own child process; no logreader_* command locks other
     /// supervisors.
     pub logreader_supervisor: Mutex<Supervisor>,
+    /// Native interactive SSH PTY session manager for MobaXterm-style RHEL tabs.
+    pub rhel_pty: PtyManager,
 }
 
 impl AppState {
@@ -37,6 +40,7 @@ impl AppState {
             win_supervisor: Mutex::new(Supervisor::new()),
             memory_supervisor: Mutex::new(Supervisor::new()),
             logreader_supervisor: Mutex::new(Supervisor::new()),
+            rhel_pty: PtyManager::new(),
         }
     }
 }

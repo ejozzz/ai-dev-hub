@@ -13,7 +13,7 @@ Current version: **`v0.8.0`** — rebuilt on the **Graphite Workbench** design s
 - **Home (Dashboard)** — Daemon-style overview of all 6 managed MCP engines with inline Start / Stop / Restart switches and repo index status.
 - **Hub Engine (`code-context`)** — Dense repository index table with incremental refresh (`refresh_repo`), full re-index, job polling, and 340px inspector drawer.
 - **GitLab & Release Audit** — MR review, branch/ref comparison workbench, unified diff viewer, and local `git` patch-id Release Audit reconciliation.
-- **RHEL Server (`RHEL-MCP`)** — MobaXterm-style SSH workbench with a continuous bash terminal (history, `clear`/`Ctrl+L`), live remote folder browser synced via `cd`, and **Smart Guard** safety confirmation for mutating/chained commands.
+- **RHEL Server (`RHEL-MCP`)** — Real multi-tab interactive SSH PTY workbench powered by native Rust `russh` + `xterm.js` (reuses encrypted `~/.rhel_mcp/hosts.json` via `fernet`, no Python needed for the shell). Supports `sudo` password prompts, `vim`/`nano`/`top`/`htop`/`less`, `tail -f`, `Tab` completion, `Ctrl+C`/`D`/`Z`, key/password/PAM keyboard-interactive auth, dynamic window resize, double-click remote file browser (`folder` to open, `file` to `tail -n 100`), and toggleable two-way folder sync (`Link2` icon, OSC 7 + bash title tracking).
 - **Database (`db-connector`)** — 3-pane Oracle/SQL explorer with schema filter, table/column browser, line-numbered SQL IDE (`sql-formatter` PL/SQL formatting, syntax highlighting, context-aware autocomplete for tables/columns/keywords/functions), and CSV/JSON copy.
 - **Windows Server (`winserver-connector`)** — Host rail, PowerShell / IIS / Services / Events / Log Tail tabs, and 1-click native Windows **RDP** launcher (`mstsc.exe`, no plaintext password stored in `.rdp` files).
 - **Memory Engine (`mcp-memory`)** — Human-readable viewer for recalled memories, learned style profiles, and project knowledge (supports both bundled markdown and JSON outputs, with filter boxes and a Raw JSON toggle).
@@ -29,7 +29,8 @@ Current version: **`v0.8.0`** — rebuilt on the **Graphite Workbench** design s
 | `Ctrl+Space` | Trigger SQL autocomplete (Database) |
 | `Shift+Alt+F` / `Ctrl+Shift+F` | Format SQL query (Database) |
 | `Ctrl+Enter` | Run selected or full SQL query (Database) |
-| `Ctrl+L` | Clear RHEL terminal |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in RHEL terminal (`Ctrl+C` sends SIGINT) |
+| `Ctrl+L` | Clear screen (native in RHEL SSH shell) |
 
 ## Prerequisites
 
@@ -105,7 +106,8 @@ ai-dev-hub/
 │       ├── RepoDashboard.tsx    # repo index table + inspector drawer
 │       ├── DbScreen.tsx         # 3-pane Oracle SQL explorer
 │       ├── SqlEditor.tsx        # formatter, highlighter & autocomplete
-│       ├── RhelScreen.tsx       # MobaXterm-style SSH terminal & folder browser
+│       ├── RhelScreen.tsx       # MobaXterm-style SSH tabs & two-way folder browser
+│       ├── RhelTerminalTab.tsx  # xterm.js + FitAddon real PTY session tab
 │       ├── WinScreen.tsx        # Windows Server workbench + RDP launcher
 │       ├── MemoryScreen.tsx     # human-readable memory / style / project viewer
 │       ├── LogReaderScreen.tsx  # 3-zone incident log explorer
@@ -117,7 +119,8 @@ ai-dev-hub/
     └── src/
         ├── engine/              # MCP supervisor, stdio client (FastMCP unwrap), locators
         ├── gitlab/              # GitLab API client, auth, Release Audit
-        ├── commands.rs          # IPC commands (incl. win_open_rdp)
+        ├── rhel_pty/            # native russh SSH PTY manager & Fernet credential reader
+        ├── commands.rs          # IPC commands (incl. rhel_pty_*, win_open_rdp)
         ├── configtpl.rs         # IDE config templating
         ├── state.rs             # shared app state
         ├── store.rs             # per-OS settings storage
@@ -130,5 +133,5 @@ ai-dev-hub/
 - **No listening port** in production (UI ↔ backend = Tauri IPC; engines = stdio).
 - Hub **generates** IDE config (copy-paste); never edits IDE files directly.
 - Hub orchestrates; each MCP engine owns its own indexing, storage, and queries.
-- Destructive remote operations stay behind confirmation gates (RHEL Smart Guard, Windows PowerShell/IIS/Services confirms).
+- Destructive remote operations stay behind confirmation gates (Windows PowerShell/IIS/Services confirms).
 - Never modifies user source; secrets and RDP passwords are never stored in plaintext.

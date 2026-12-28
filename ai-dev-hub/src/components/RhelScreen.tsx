@@ -12,10 +12,9 @@ import {
   ArrowUp,
   Home,
   Search,
-  Eraser,
-  ShieldCheck,
-  ShieldAlert,
   Link2,
+  X,
+  FolderSync,
 } from "lucide-react";
 import {
   EngineStatus,
@@ -41,6 +40,7 @@ import {
   cn,
 } from "./ui/primitives";
 import { Modal, useOverlay } from "./ui/Overlay";
+import { PtyConnState, RhelTerminalHandle, RhelTerminalTab } from "./RhelTerminalTab";
 
 interface HostRow {
   alias: string;
@@ -59,15 +59,13 @@ interface RemoteEntry {
   modified: string;
 }
 
-interface TermEntry {
-  id: number;
-  prompt: string;
-  command: string;
-  stdout: string;
-  stderr: string;
-  exitCode?: number;
-  durationMs?: number;
-  error?: string;
+interface SshTab {
+  id: string;
+  alias: string;
+  label: string;
+  hostLabel?: string;
+  state: PtyConnState;
+  cwd?: string;
 }
 
 function toHostRows(result: Record<string, unknown>): HostRow[] {
@@ -136,7 +134,6 @@ function parseLsOutput(stdout: string): RemoteEntry[] {
   const entries: RemoteEntry[] = [];
   for (const line of stdout.split(/\r?\n/)) {
     if (!line || line.startsWith("total ")) continue;
-    // Example: drwxr-xr-x. 5 root root 4096 Dec 24 10:15 logs
     const m = line.match(
       /^([dlbcps-][rwxstST-]{9}[.+@]?)\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\S+\s+\S+\s+\S+)\s+(.+)$/
     );
@@ -160,43 +157,21 @@ function parseLsOutput(stdout: string): RemoteEntry[] {
   return entries;
 }
 
-/** Smart guard: allow clearly read-only commands directly; confirm anything else. */
-function isSafeReadOnlyCommand(raw: string): boolean {
-  const cmd = raw.trim();
-  if (!cmd) return true;
-  // Block redirects, chaining, subshells, backgrounding
-  if (/[;&|`$><]|\n/.test(cmd)) return false;
+let tabSeq = 1;
 
-  const parts = cmd.split(/\s+/);
-  const bin = parts[0];
-  const rest = parts.slice(1).join(" ");
-
-  const safeBins = new Set([
-    "ls", "ll", "la", "pwd", "whoami", "id", "hostname", "uname", "date",
-    "uptime", "df", "free", "cat", "head", "tail", "grep", "egrep", "fgrep",
-    "wc", "stat", "file", "which", "echo", "env", "printenv", "ps", "du",
-    "readlink", "lsblk", "lscpu", "nproc", "ss", "netstat", "ip", "history",
-  ]);
-  if (safeBins.has(bin)) return true;
-
-  if (bin === "systemctl" && /^(status|is-active|is-enabled|list-units|list-unit-files)\b/.test(rest)) {
-    return true;
-  }
-  if (bin === "journalctl" && !/--(rotate|vacuum|flush)/.test(rest)) return true;
-  if (bin === "find" && !/-(delete|exec|execdir|ok|fprint)/.test(rest)) return true;
-  if (bin === "docker" && /^(ps|images|logs|inspect|stats|info|version)\b/.test(rest)) return true;
-  if (bin === "git" && /^(status|log|branch|diff|show|tag|rev-parse)\b/.test(rest)) return true;
-
-  return false;
+function stateToDot(state: PtyConnState): "running" | "busy" | "stopped" | "error" {
+  if (state === "connected") return "running";
+  if (state === "connecting") return "busy";
+  if (state === "error") return "error";
+  return "stopped";
 }
-
-let termSeq = 1;
 
 /**
  * MobaXterm-style RHEL SSH Workbench:
  * - Left rail: Saved Hosts + live Remote Folder Browser (SFTP-style)
- * - Right canvas: Continuous native RHEL bash terminal with inline prompt,
- *   command history (↑/↓), cwd sync, and Smart Guard safety confirmation.
+ * - Right canvas: Real multi-tab interactive SSH PTY sessions (xterm.js over russh)
+ *   supporting sudo prompts, vim/nano/top/htop, Tab completion, Ctrl+C/D/Z,
+ *   tail -f, persistent shell state, and dynamic resizing.
  */
 export function RhelScreen({
   status,
@@ -218,26 +193,25 @@ export function RhelScreen({
   const [hostError, setHostError] = useState<string | null>(null);
   const [activatingAlias, setActivatingAlias] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [tab, setTab] = useState<"terminal" | "sysinfo">("terminal");
+  const [view, setView] = useState<"terminal" | "sysinfo">("terminal");
+
+  // Real multi-tab interactive SSH sessions
+  const [tabs, setTabs] = useState<SshTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>("");
+  const termRefs = useRef<Map<string, RhelTerminalHandle>>(new Map());
 
   // Remote folder browser (MobaXterm-style)
   const [cwd, setCwd] = useState<string>("/");
   const [pathInput, setPathInput] = useState<string>("/");
   const [homeDir, setHomeDir] = useState<string>("/");
   const [entries, setEntries] = useState<RemoteEntry[]>([]);
+  const [selectedEntry, setSelectedEntry] = useState<string | null>(null);
+  const [followTerm, setFollowTerm] = useState(true);
   const [fsFilter, setFsFilter] = useState("");
   const [fsLoading, setFsLoading] = useState(false);
   const [fsError, setFsError] = useState<string | null>(null);
-
-  // Continuous terminal session
-  const [transcript, setTranscript] = useState<TermEntry[]>([]);
-  const [cmdInput, setCmdInput] = useState("");
-  const [history, setHistory] = useState<string[]>([]);
-  const [histIdx, setHistIdx] = useState<number>(-1);
-  const [cmdBusy, setCmdBusy] = useState(false);
-  const [smartGuard, setSmartGuard] = useState(true);
-  const scrollEndRef = useRef<HTMLDivElement>(null);
-  const promptInputRef = useRef<HTMLInputElement>(null);
+  const cwdSyncTimerRef = useRef<number | undefined>(undefined);
+  const lastBrowsedRef = useRef<{ alias: string; path: string }>({ alias: "", path: "" });
 
   // Sysinfo
   const [sysInfo, setSysInfo] = useState<string | null>(null);
@@ -249,6 +223,11 @@ export function RhelScreen({
     [hosts, selectedAlias]
   );
 
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? null,
+    [tabs, activeTabId]
+  );
+
   const shortDir = useMemo(() => {
     if (!cwd || cwd === "/") return "/";
     if (homeDir && cwd === homeDir) return "~";
@@ -256,11 +235,38 @@ export function RhelScreen({
     return parts[parts.length - 1] ?? "/";
   }, [cwd, homeDir]);
 
-  const promptText = useMemo(() => {
-    const user = selectedHost?.username || "user";
-    const host = (selectedAlias || "rhel").replace(/\s+/g, "-");
-    return `[${user}@${host} ${shortDir}]$`;
-  }, [selectedHost?.username, selectedAlias, shortDir]);
+  const openNewTab = useCallback(
+    (alias: string, hostRow?: HostRow | null) => {
+      if (!alias) return;
+      const h = hostRow ?? hosts.find((x) => x.alias === alias);
+      const count = tabs.filter((t) => t.alias === alias).length;
+      const id = `ssh-tab-${tabSeq++}`;
+      const label = count === 0 ? alias : `${alias} (${count + 1})`;
+      const hostLabel = h?.host ? `${h.username ? `${h.username}@` : ""}${h.host}` : undefined;
+      setTabs((prev) => [...prev, { id, alias, label, hostLabel, state: "connecting" }]);
+      setActiveTabId(id);
+      setView("terminal");
+    },
+    [hosts, tabs]
+  );
+
+  const closeTab = useCallback(
+    (id: string) => {
+      termRefs.current.delete(id);
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === id);
+        if (idx === -1) return prev;
+        const next = prev.filter((t) => t.id !== id);
+        setActiveTabId((cur) => {
+          if (cur !== id) return cur;
+          if (next.length === 0) return "";
+          return next[Math.min(idx, next.length - 1)].id;
+        });
+        return next;
+      });
+    },
+    []
+  );
 
   const loadHosts = useCallback(async () => {
     if (!running) return;
@@ -282,22 +288,38 @@ export function RhelScreen({
   }, [running]);
 
   useEffect(() => {
-    if (running) loadHosts();
+    if (running) {
+      loadHosts();
+    } else {
+      setTabs([]);
+      setActiveTabId("");
+      termRefs.current.clear();
+    }
   }, [running, loadHosts]);
 
   // Browse a remote directory via safe read-only `ls -la`
   const browseDir = useCallback(
-    async (targetPath: string, aliasOverride?: string) => {
+    async (
+      targetPath: string,
+      aliasOverride?: string,
+      opts?: { syncTerminal?: boolean }
+    ) => {
       const alias = aliasOverride ?? selectedAlias;
       if (!running || !alias) return;
       if (/[\0\r\n]/.test(targetPath)) return;
       setFsLoading(true);
       setFsError(null);
       try {
+        const cdExpr =
+          targetPath === "~"
+            ? "~"
+            : targetPath.startsWith("~/")
+            ? `~/${shellQuote(targetPath.slice(2))}`
+            : shellQuote(targetPath);
         const cmd =
           targetPath === "~"
             ? "pwd && ls -la --color=never ~"
-            : `cd ${shellQuote(targetPath)} && pwd && ls -la --color=never`;
+            : `cd ${cdExpr} && pwd && ls -la --color=never`;
         const res = await rhelRunCommand(cmd, alias, 20);
         const stdout = String(res?.stdout ?? "");
         const stderr = String(res?.stderr ?? "").trim();
@@ -308,35 +330,54 @@ export function RhelScreen({
         const lines = stdout.split(/\r?\n/);
         const resolvedPwd = lines[0]?.trim().startsWith("/") ? lines[0].trim() : targetPath;
         const lsBody = lines.slice(lines[0]?.trim().startsWith("/") ? 1 : 0).join("\n");
+        lastBrowsedRef.current = { alias, path: resolvedPwd };
         setCwd(resolvedPwd);
         setPathInput(resolvedPwd);
+        setSelectedEntry(null);
         if (targetPath === "~") setHomeDir(resolvedPwd);
         setEntries(parseLsOutput(lsBody));
+
+        // When navigating in Remote Files with Follow ON, also `cd` the active terminal
+        // for this host (unless a full-screen app like vim/top/less is open).
+        if (opts?.syncTerminal && followTerm) {
+          const tab = tabs.find((t) => t.id === activeTabId && t.alias === alias);
+          const handle = tab ? termRefs.current.get(tab.id) : undefined;
+          if (tab && tab.state === "connected" && handle && !handle.isAlternateScreen()) {
+            const cdTarget = targetPath === "~" ? "~" : shellQuote(resolvedPwd);
+            handle.sendText(`cd ${cdTarget}\r`);
+          }
+        }
       } catch (e) {
         setFsError(String(e));
       } finally {
         setFsLoading(false);
       }
     },
-    [running, selectedAlias]
+    [running, selectedAlias, followTerm, tabs, activeTabId]
   );
 
-  // Initialize home directory & clear session view when switching host
+  // When switching/initially selecting a host, browse its home dir and open a tab if none exists yet
   const lastLoadedHostRef = useRef("");
   useEffect(() => {
     if (!running || !selectedAlias || lastLoadedHostRef.current === selectedAlias) return;
     lastLoadedHostRef.current = selectedAlias;
-    setTranscript([]);
     setEntries([]);
     setSysInfo(null);
     setFsFilter("");
     browseDir("~", selectedAlias);
-  }, [running, selectedAlias, browseDir]);
-
-  // Auto-scroll terminal transcript to bottom on new output
-  useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "auto" });
-  }, [transcript, cmdBusy]);
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.alias === selectedAlias);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return prev;
+      }
+      const h = hosts.find((x) => x.alias === selectedAlias);
+      const id = `ssh-tab-${tabSeq++}`;
+      const hostLabel = h?.host ? `${h.username ? `${h.username}@` : ""}${h.host}` : undefined;
+      setActiveTabId(id);
+      return [...prev, { id, alias: selectedAlias, label: selectedAlias, hostLabel, state: "connecting" }];
+    });
+  }, [running, selectedAlias, browseDir, hosts]);
 
   async function onSetActive(alias: string) {
     setActivatingAlias(alias);
@@ -360,6 +401,14 @@ export function RhelScreen({
   async function onDisconnect(alias: string) {
     try {
       await rhelDisconnect(alias);
+      setTabs((prev) => {
+        const next = prev.filter((t) => t.alias !== alias);
+        setActiveTabId((cur) => {
+          if (next.some((t) => t.id === cur)) return cur;
+          return next[next.length - 1]?.id ?? "";
+        });
+        return next;
+      });
       toast.info(`Disconnected ${alias}`);
     } catch (e) {
       toast.error(String(e));
@@ -376,6 +425,7 @@ export function RhelScreen({
     if (!ok) return;
     try {
       await rhelRemoveCredentials(alias);
+      setTabs((prev) => prev.filter((t) => t.alias !== alias));
       toast.success(`Removed ${alias}`);
       loadHosts();
     } catch (e) {
@@ -383,128 +433,52 @@ export function RhelScreen({
     }
   }
 
-  async function executeCommand(rawCmd: string, opts?: { skipConfirm?: boolean }) {
-    const cmd = rawCmd.trim();
-    if (!cmd || !selectedAlias) return;
+  function sendToActiveTerminal(cmd: string) {
+    if (!activeTabId) return;
+    const handle = termRefs.current.get(activeTabId);
+    if (!handle) return;
+    setView("terminal");
+    handle.sendText(`${cmd}\r`);
+  }
 
-    // Local built-ins
-    if (cmd === "clear") {
-      setTranscript([]);
-      setCmdInput("");
-      return;
-    }
-
-    setHistory((prev) => (prev[prev.length - 1] === cmd ? prev : [...prev.slice(-49), cmd]));
-    setHistIdx(-1);
-    setCmdInput("");
-
-    // Handle `cd <dir>` so MobaXterm folder browser stays synced!
-    const cdMatch = cmd.match(/^cd(?:\s+(.+))?$/);
-    if (cdMatch) {
-      const rawTarget = (cdMatch[1] ?? "~").trim().replace(/^['"]|['"]$/g, "");
-      const target = rawTarget === "-" ? homeDir : joinRemotePath(cwd, rawTarget);
-      const id = termSeq++;
-      setTranscript((prev) => [
-        ...prev,
-        { id, prompt: promptText, command: cmd, stdout: "", stderr: "" },
-      ]);
-      await browseDir(target);
-      window.requestAnimationFrame(() => promptInputRef.current?.focus());
-      return;
-    }
-
-    const needsConfirm = !opts?.skipConfirm && (!smartGuard || !isSafeReadOnlyCommand(cmd));
-    if (needsConfirm) {
-      const ok = await confirm({
-        title: `Run command on ${selectedAlias}?`,
-        body: (
-          <div className="flex flex-col gap-2">
-            <span>This command may modify state on the remote RHEL server:</span>
-            <pre
-              className="font-mono whitespace-pre-wrap rounded-[5px] border p-2.5 text-[11.5px]"
-              style={{
-                background: "var(--bg-canvas)",
-                borderColor: "var(--border-hairline)",
-                color: "var(--text-primary)",
-              }}
-            >
-              {cmd}
-            </pre>
-          </div>
-        ),
-        confirmText: "Run command",
-        danger: true,
-      });
-      if (!ok) {
-        window.requestAnimationFrame(() => promptInputRef.current?.focus());
+  // Follow active terminal's reported CWD in Remote Files (MobaXterm-style)
+  const syncBrowserToTerminal = useCallback(
+    (alias: string, rawPath: string) => {
+      if (!followTerm || !running || !alias || !rawPath) return;
+      const expanded =
+        rawPath === "~" && homeDir
+          ? homeDir
+          : rawPath.startsWith("~/") && homeDir
+          ? `${homeDir.replace(/\/+$/, "")}/${rawPath.slice(2)}`
+          : rawPath;
+      if (lastBrowsedRef.current.alias === alias && lastBrowsedRef.current.path === expanded) {
         return;
       }
-    }
+      window.clearTimeout(cwdSyncTimerRef.current);
+      cwdSyncTimerRef.current = window.setTimeout(() => {
+        browseDir(rawPath, alias);
+      }, 120);
+    },
+    [followTerm, running, homeDir, browseDir]
+  );
 
-    setCmdBusy(true);
-    const id = termSeq++;
-    const shownPrompt = promptText;
-    try {
-      const fullCmd = cwd && cwd !== "/" ? `cd ${shellQuote(cwd)} && ${cmd}` : cmd;
-      const res = await rhelRunCommand(fullCmd, selectedAlias, 60);
-      setTranscript((prev) => [
-        ...prev,
-        {
-          id,
-          prompt: shownPrompt,
-          command: cmd,
-          stdout: String(res?.stdout ?? ""),
-          stderr: String(res?.stderr ?? ""),
-          exitCode: typeof res?.exit_code === "number" ? res.exit_code : undefined,
-          durationMs: typeof res?.duration_ms === "number" ? res.duration_ms : undefined,
-          error: res?.success === false && !res?.stderr && res?.error ? String(res.error) : undefined,
-        },
-      ]);
-    } catch (e) {
-      setTranscript((prev) => [
-        ...prev,
-        { id, prompt: shownPrompt, command: cmd, stdout: "", stderr: "", error: String(e) },
-      ]);
-    } finally {
-      setCmdBusy(false);
-      window.requestAnimationFrame(() => promptInputRef.current?.focus());
-    }
-  }
+  useEffect(() => () => window.clearTimeout(cwdSyncTimerRef.current), []);
 
-  function handleFileClick(entry: RemoteEntry) {
+  // When user switches tabs while Follow is ON, sync Remote Files to that tab's CWD
+  useEffect(() => {
+    if (!followTerm || !activeTab) return;
+    setSelectedAlias((prev) => (prev === activeTab.alias ? prev : activeTab.alias));
+    if (activeTab.cwd) {
+      syncBrowserToTerminal(activeTab.alias, activeTab.cwd);
+    }
+  }, [activeTabId, followTerm]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function handleEntryDoubleClick(entry: RemoteEntry) {
     if (entry.isDir) {
-      const next = joinRemotePath(cwd, entry.name);
-      browseDir(next);
-    } else {
-      setTab("terminal");
-      executeCommand(`tail -n 100 -- ${shellQuote(entry.name)}`, { skipConfirm: true });
-    }
-  }
-
-  function handlePromptKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      executeCommand(cmdInput);
-    } else if (e.key === "l" && e.ctrlKey) {
-      e.preventDefault();
-      setTranscript([]);
-    } else if (e.key === "ArrowUp") {
-      if (history.length === 0) return;
-      e.preventDefault();
-      const nextIdx = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1);
-      setHistIdx(nextIdx);
-      setCmdInput(history[nextIdx]);
-    } else if (e.key === "ArrowDown") {
-      if (histIdx < 0) return;
-      e.preventDefault();
-      const nextIdx = histIdx + 1;
-      if (nextIdx >= history.length) {
-        setHistIdx(-1);
-        setCmdInput("");
-      } else {
-        setHistIdx(nextIdx);
-        setCmdInput(history[nextIdx]);
-      }
+      browseDir(joinRemotePath(cwd, entry.name), undefined, { syncTerminal: true });
+    } else if (activeTabId) {
+      const fullPath = joinRemotePath(cwd, entry.name);
+      sendToActiveTerminal(`tail -n 100 -- ${shellQuote(fullPath)}`);
     }
   }
 
@@ -542,10 +516,10 @@ export function RhelScreen({
               <span className="font-mono" style={{ color: "var(--text-primary)" }}>
                 {selectedAlias}
               </span>
-              <Tag tone="neutral">SSH</Tag>
+              <Tag tone="neutral">PTY SSH</Tag>
             </>
           ) : (
-            <Tag tone="neutral">SSH</Tag>
+            <Tag tone="neutral">PTY SSH</Tag>
           )
         }
         extra={
@@ -561,7 +535,7 @@ export function RhelScreen({
         <EmptyState
           icon={<Server size={28} />}
           title="RHEL engine is stopped"
-          description="Start the SSH connector in the top bar to open your terminal and remote folder browser."
+          description="Start the SSH connector in the top bar to open interactive SSH terminal sessions and browse remote files."
         />
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -575,8 +549,21 @@ export function RhelScreen({
               <div className="mb-1.5 flex items-center justify-between px-1">
                 <SectionLabel>Hosts ({hosts.length})</SectionLabel>
                 <div className="flex gap-0.5">
-                  <Button variant="ghost" size="xs" icon={<RotateCw size={10} />} loading={loadingHosts} onClick={loadHosts} aria-label="Refresh hosts" />
-                  <Button variant="ghost" size="xs" icon={<Plus size={11} />} onClick={() => setAddOpen(true)} aria-label="Add host" />
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon={<RotateCw size={10} />}
+                    loading={loadingHosts}
+                    onClick={loadHosts}
+                    aria-label="Refresh hosts"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon={<Plus size={11} />}
+                    onClick={() => setAddOpen(true)}
+                    aria-label="Add host"
+                  />
                 </div>
               </div>
               {hostError && <InlineAlert tone="error" title={hostError} className="mb-1.5" />}
@@ -593,6 +580,8 @@ export function RhelScreen({
                       <div
                         key={h.alias}
                         onClick={() => setSelectedAlias(h.alias)}
+                        onDoubleClick={() => openNewTab(h.alias, h)}
+                        title="Click to select · Double-click to open a new SSH tab"
                         className="wb-ease group flex items-center gap-2 rounded-[5px] px-2 py-1 cursor-pointer hover:bg-[var(--bg-hover)]"
                         style={{ background: sel ? "var(--bg-active)" : undefined }}
                       >
@@ -601,7 +590,10 @@ export function RhelScreen({
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono truncate text-[11.5px] font-medium">{h.alias}</span>
                             {h.active && (
-                              <span className="text-[9px] font-semibold uppercase tracking-[0.04em] shrink-0" style={{ color: "var(--led-green)" }}>
+                              <span
+                                className="text-[9px] font-semibold uppercase tracking-[0.04em] shrink-0"
+                                style={{ color: "var(--led-green)" }}
+                              >
                                 active
                               </span>
                             )}
@@ -611,7 +603,9 @@ export function RhelScreen({
                           </div>
                         </div>
                         <div
-                          className={`wb-ease flex shrink-0 items-center gap-0.5 ${busyAct ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`}
+                          className={`wb-ease flex shrink-0 items-center gap-0.5 ${
+                            busyAct ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                          }`}
                           onClick={(e) => e.stopPropagation()}
                         >
                           {!h.active && (
@@ -626,10 +620,22 @@ export function RhelScreen({
                               {busyAct ? "…" : "use"}
                             </button>
                           )}
-                          <button type="button" title="Disconnect" onClick={() => onDisconnect(h.alias)} className="p-0.5 rounded hover:bg-[var(--bg-active)] cursor-pointer" style={{ color: "var(--text-secondary)" }}>
+                          <button
+                            type="button"
+                            title="Disconnect"
+                            onClick={() => onDisconnect(h.alias)}
+                            className="p-0.5 rounded hover:bg-[var(--bg-active)] cursor-pointer"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
                             <Unplug size={10} />
                           </button>
-                          <button type="button" title="Remove" onClick={() => onRemove(h.alias)} className="p-0.5 rounded hover:bg-[var(--led-red-soft)] cursor-pointer" style={{ color: "var(--led-red)" }}>
+                          <button
+                            type="button"
+                            title="Remove"
+                            onClick={() => onRemove(h.alias)}
+                            className="p-0.5 rounded hover:bg-[var(--led-red-soft)] cursor-pointer"
+                            style={{ color: "var(--led-red)" }}
+                          >
                             <Trash2 size={10} />
                           </button>
                         </div>
@@ -642,14 +648,51 @@ export function RhelScreen({
 
             {/* MobaXterm-style Remote Folder Browser */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div className="shrink-0 border-b px-2.5 pt-2 pb-2 flex flex-col gap-1.5" style={{ borderColor: "var(--border-hairline)" }}>
+              <div
+                className="shrink-0 border-b px-2.5 pt-2 pb-2 flex flex-col gap-1.5"
+                style={{ borderColor: "var(--border-hairline)" }}
+              >
                 <div className="flex items-center justify-between px-0.5">
                   <SectionLabel>Remote Files</SectionLabel>
                   <div className="flex items-center gap-0.5">
                     <button
                       type="button"
+                      title={
+                        followTerm
+                          ? "Two-way folder sync ON (click to pause)"
+                          : "Folder sync paused — click to sync terminal & files"
+                      }
+                      onClick={() => {
+                        setFollowTerm((on) => {
+                          const next = !on;
+                          if (next && activeTab?.cwd) {
+                            browseDir(activeTab.cwd, activeTab.alias);
+                          }
+                          return next;
+                        });
+                      }}
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                      style={{
+                        color: followTerm ? "var(--led-green)" : "var(--text-muted)",
+                        background: followTerm ? "var(--led-green-soft)" : undefined,
+                      }}
+                    >
+                      <Link2 size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      title="cd this folder in active terminal"
+                      disabled={!activeTabId || !cwd}
+                      onClick={() => sendToActiveTerminal(`cd ${shellQuote(cwd)}`)}
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <FolderSync size={11} />
+                    </button>
+                    <button
+                      type="button"
                       title="Parent directory"
-                      onClick={() => browseDir(parentPath(cwd))}
+                      onClick={() => browseDir(parentPath(cwd), undefined, { syncTerminal: true })}
                       className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                       style={{ color: "var(--text-secondary)" }}
                     >
@@ -658,7 +701,7 @@ export function RhelScreen({
                     <button
                       type="button"
                       title="Home directory (~)"
-                      onClick={() => browseDir("~")}
+                      onClick={() => browseDir("~", undefined, { syncTerminal: true })}
                       className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                       style={{ color: "var(--text-secondary)" }}
                     >
@@ -676,14 +719,13 @@ export function RhelScreen({
                   </div>
                 </div>
 
-                {/* Editable path bar */}
                 <input
                   aria-label="Remote directory path"
                   value={pathInput}
                   onChange={(e) => setPathInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      browseDir(pathInput.trim() || "/");
+                      browseDir(pathInput.trim() || "/", undefined, { syncTerminal: true });
                     }
                   }}
                   placeholder="/"
@@ -706,7 +748,6 @@ export function RhelScreen({
                 />
               </div>
 
-              {/* Files & folders list */}
               <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1 flex flex-col gap-[1px]">
                 {fsError && (
                   <div className="p-1.5">
@@ -718,40 +759,49 @@ export function RhelScreen({
                     {selectedAlias ? "Empty directory" : "Select a host"}
                   </div>
                 ) : (
-                  visibleEntries.map((entry) => (
-                    <button
-                      key={entry.name}
-                      type="button"
-                      onClick={() => handleFileClick(entry)}
-                      title={`${entry.perms}  ${entry.modified}\n${entry.isDir ? "Click to open folder" : "Click to tail last 100 lines"}`}
-                      className="wb-ease flex h-[25px] w-full shrink-0 items-center gap-1.5 rounded-[4px] px-1.5 text-left text-[11.5px] cursor-pointer hover:bg-[var(--bg-hover)]"
-                    >
-                      {entry.isDir ? (
-                        <Folder size={12} className="shrink-0" style={{ color: "var(--led-amber)" }} />
-                      ) : entry.isLink ? (
-                        <Link2 size={11} className="shrink-0" style={{ color: "var(--led-blue)" }} />
-                      ) : (
-                        <FileText size={11} className="shrink-0" style={{ color: "var(--text-muted)" }} />
-                      )}
-                      <span
-                        className="font-mono min-w-0 flex-1 truncate"
-                        style={{
-                          color: entry.isDir ? "var(--text-primary)" : "var(--text-secondary)",
-                          fontWeight: entry.isDir ? 500 : 400,
-                        }}
+                  visibleEntries.map((entry) => {
+                    const isSel = selectedEntry === entry.name;
+                    return (
+                      <button
+                        key={entry.name}
+                        type="button"
+                        onClick={() => setSelectedEntry(entry.name)}
+                        onDoubleClick={() => handleEntryDoubleClick(entry)}
+                        title={`${entry.perms}  ${entry.modified}\n${
+                          entry.isDir
+                            ? "Double-click to open folder"
+                            : "Double-click to tail in active terminal"
+                        }`}
+                        className="wb-ease flex h-[25px] w-full shrink-0 items-center gap-1.5 rounded-[4px] px-1.5 text-left text-[11.5px] cursor-pointer hover:bg-[var(--bg-hover)] select-none"
+                        style={{ background: isSel ? "var(--bg-active)" : undefined }}
                       >
-                        {entry.name}
-                      </span>
-                      {!entry.isDir && (
+                        {entry.isDir ? (
+                          <Folder size={12} className="shrink-0" style={{ color: "var(--led-amber)" }} />
+                        ) : entry.isLink ? (
+                          <Link2 size={11} className="shrink-0" style={{ color: "var(--led-blue)" }} />
+                        ) : (
+                          <FileText size={11} className="shrink-0" style={{ color: "var(--text-muted)" }} />
+                        )}
                         <span
-                          className="font-mono tabular-nums text-[9.5px] shrink-0"
-                          style={{ color: "var(--text-muted)" }}
+                          className="font-mono min-w-0 flex-1 truncate"
+                          style={{
+                            color: entry.isDir ? "var(--text-primary)" : "var(--text-secondary)",
+                            fontWeight: entry.isDir ? 500 : 400,
+                          }}
                         >
-                          {fmtBytes(entry.size)}
+                          {entry.name}
                         </span>
-                      )}
-                    </button>
-                  ))
+                        {!entry.isDir && (
+                          <span
+                            className="font-mono tabular-nums text-[9.5px] shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {fmtBytes(entry.size)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
                 )}
               </div>
 
@@ -765,163 +815,151 @@ export function RhelScreen({
             </div>
           </aside>
 
-          {/* Right Main Pane: Authentic RHEL Terminal / System Info */}
+          {/* Right Main Pane: Multi-tab real SSH PTY Terminal / System Info */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {/* Sub-view bar */}
+            {/* MobaXterm-style tab bar */}
             <div
-              className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b px-3"
+              className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b px-2"
               style={{ borderColor: "var(--border-hairline)", background: "var(--bg-subtle)" }}
             >
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    ["terminal", "Terminal", <Terminal size={12} />],
-                    ["sysinfo", "System Info", <Cpu size={12} />],
-                  ] as const
-                ).map(([id, label, icon]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setTab(id)}
-                    className={cn("wb-ease inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12px] font-medium cursor-pointer")}
-                    style={{
-                      background: tab === id ? "var(--bg-active)" : "transparent",
-                      color: tab === id ? "var(--text-primary)" : "var(--text-secondary)",
-                    }}
-                  >
-                    {icon}
-                    {label}
-                  </button>
-                ))}
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                {tabs.map((t) => {
+                  const isActive = view === "terminal" && t.id === activeTabId;
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => {
+                        setActiveTabId(t.id);
+                        setView("terminal");
+                      }}
+                      className={cn(
+                        "wb-ease group flex h-[28px] max-w-[190px] shrink-0 items-center gap-1.5 rounded-[5px] border px-2 text-[11.5px] font-medium cursor-pointer"
+                      )}
+                      style={{
+                        background: isActive ? "var(--bg-canvas)" : "transparent",
+                        borderColor: isActive ? "var(--border-hairline)" : "transparent",
+                        color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
+                      }}
+                    >
+                      <StatusDot state={stateToDot(t.state)} size={5} />
+                      <Terminal size={11} className="shrink-0 opacity-70" />
+                      <span className="font-mono truncate">{t.label}</span>
+                      <button
+                        type="button"
+                        aria-label={`Close ${t.label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeTab(t.id);
+                        }}
+                        className="ml-0.5 rounded p-0.5 opacity-60 hover:opacity-100 hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon={<Plus size={12} />}
+                  disabled={!selectedAlias}
+                  onClick={() => openNewTab(selectedAlias, selectedHost)}
+                  title={selectedAlias ? `New SSH tab (${selectedAlias})` : "Select a host first"}
+                  aria-label="New SSH tab"
+                />
               </div>
 
-              {tab === "terminal" ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSmartGuard((g) => !g)}
-                    title={
-                      smartGuard
-                        ? "Smart guard ON: read-only commands run immediately; mutating commands confirm first."
-                        : "Confirm ALL commands before running."
-                    }
-                    className="wb-ease inline-flex h-[24px] items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium cursor-pointer"
-                    style={{
-                      background: smartGuard ? "var(--led-green-soft)" : "var(--led-amber-soft)",
-                      borderColor: "transparent",
-                      color: smartGuard ? "var(--led-green)" : "var(--led-amber)",
-                    }}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {view === "terminal" && activeTab && (
+                  <span
+                    className="hidden xl:inline text-[10px] font-mono mr-1"
+                    style={{ color: "var(--text-muted)" }}
                   >
-                    {smartGuard ? <ShieldCheck size={11} /> : <ShieldAlert size={11} />}
-                    {smartGuard ? "Smart guard" : "Confirm all"}
-                  </button>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    icon={<Eraser size={11} />}
-                    onClick={() => setTranscript([])}
-                    title="Clear terminal (Ctrl+L)"
-                  >
-                    Clear
+                    Ctrl+Shift+C/V · Right-click paste
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setView(view === "sysinfo" ? "terminal" : "sysinfo")}
+                  className="wb-ease inline-flex h-[26px] items-center gap-1.5 rounded-[5px] px-2 text-[11.5px] font-medium cursor-pointer"
+                  style={{
+                    background: view === "sysinfo" ? "var(--bg-active)" : "transparent",
+                    color: view === "sysinfo" ? "var(--text-primary)" : "var(--text-secondary)",
+                  }}
+                >
+                  <Cpu size={12} />
+                  System Info
+                </button>
+                {view === "sysinfo" && (
+                  <Button size="xs" icon={<RotateCw size={11} />} loading={sysBusy} onClick={onFetchSysInfo}>
+                    Fetch info
                   </Button>
-                </div>
+                )}
+              </div>
+            </div>
+
+            {/* Live SSH PTY Terminals (stay mounted when switching tabs or viewing System Info) */}
+            <div
+              className="min-h-0 flex-1 overflow-hidden"
+              style={{ display: view === "terminal" ? "flex" : "none", flexDirection: "column" }}
+            >
+              {tabs.length === 0 ? (
+                <EmptyState
+                  icon={<Terminal size={26} />}
+                  title={selectedAlias ? "No open SSH session" : "No host selected"}
+                  description={
+                    selectedAlias
+                      ? `Open a real interactive SSH shell to ${selectedAlias} (supports sudo, vim, top, Tab completion, tail -f).`
+                      : "Add or select a saved RHEL host on the left to start an interactive SSH session."
+                  }
+                  action={
+                    selectedAlias ? (
+                      <Button
+                        variant="primary"
+                        icon={<Terminal size={12} />}
+                        onClick={() => openNewTab(selectedAlias, selectedHost)}
+                      >
+                        Open SSH terminal
+                      </Button>
+                    ) : (
+                      <Button variant="primary" icon={<Plus size={12} />} onClick={() => setAddOpen(true)}>
+                        Add host
+                      </Button>
+                    )
+                  }
+                />
               ) : (
-                <Button size="xs" icon={<RotateCw size={11} />} loading={sysBusy} onClick={onFetchSysInfo}>
-                  Fetch info
-                </Button>
+                tabs.map((t) => (
+                  <RhelTerminalTab
+                    key={t.id}
+                    ref={(el) => {
+                      if (el) termRefs.current.set(t.id, el);
+                      else termRefs.current.delete(t.id);
+                    }}
+                    alias={t.alias}
+                    hostLabel={t.hostLabel}
+                    active={view === "terminal" && t.id === activeTabId}
+                    onStateChange={(nextState) => {
+                      setTabs((prev) =>
+                        prev.map((row) => (row.id === t.id ? { ...row, state: nextState } : row))
+                      );
+                    }}
+                    onCwdChange={(nextCwd) => {
+                      setTabs((prev) =>
+                        prev.map((row) => (row.id === t.id ? { ...row, cwd: nextCwd } : row))
+                      );
+                      if (t.id === activeTabId) {
+                        syncBrowserToTerminal(t.alias, nextCwd);
+                      }
+                    }}
+                  />
+                ))
               )}
             </div>
 
-            {tab === "terminal" ? (
-              <div
-                onClick={() => {
-                  const sel = window.getSelection();
-                  if (!sel || sel.toString().length === 0) {
-                    promptInputRef.current?.focus();
-                  }
-                }}
-                className="min-h-0 flex-1 overflow-y-auto p-4 font-mono text-[12px] leading-[1.55] cursor-text"
-                style={{ background: "var(--bg-canvas)" }}
-              >
-                {/* Welcome banner */}
-                <div className="mb-3 text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  Connected context:{" "}
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    {selectedAlias || "none"}
-                    {selectedHost?.host ? ` (${selectedHost.host})` : ""}
-                  </span>
-                  {" · "}type <code style={{ color: "var(--text-secondary)" }}>cd &lt;dir&gt;</code> to sync folder browser,{" "}
-                  <code style={{ color: "var(--text-secondary)" }}>↑/↓</code> for history,{" "}
-                  <code style={{ color: "var(--text-secondary)" }}>clear</code> to reset
-                </div>
-
-                {/* Scrolling command transcript */}
-                {transcript.map((item) => (
-                  <div key={item.id} className="mb-2.5">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="shrink-0 font-medium" style={{ color: "var(--led-green)" }}>
-                        {item.prompt}
-                      </span>
-                      <span style={{ color: "var(--text-primary)" }}>{item.command}</span>
-                      {item.durationMs != null && (
-                        <span className="text-[10px] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                          {Math.round(item.durationMs)}ms
-                        </span>
-                      )}
-                      {item.exitCode != null && item.exitCode !== 0 && (
-                        <span className="text-[10px] font-semibold" style={{ color: "var(--led-red)" }}>
-                          exit {item.exitCode}
-                        </span>
-                      )}
-                    </div>
-                    {item.stdout && (
-                      <pre className="m-0 whitespace-pre-wrap break-words" style={{ color: "var(--text-primary)" }}>
-                        {item.stdout.replace(/\n$/, "")}
-                      </pre>
-                    )}
-                    {item.stderr && (
-                      <pre className="m-0 whitespace-pre-wrap break-words" style={{ color: "var(--led-red)" }}>
-                        {item.stderr.replace(/\n$/, "")}
-                      </pre>
-                    )}
-                    {item.error && (
-                      <pre className="m-0 whitespace-pre-wrap break-words" style={{ color: "var(--led-red)" }}>
-                        {item.error}
-                      </pre>
-                    )}
-                  </div>
-                ))}
-
-                {/* Active inline bash prompt */}
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 font-medium" style={{ color: "var(--led-green)" }}>
-                    {promptText}
-                  </span>
-                  {cmdBusy ? (
-                    <span className="inline-flex items-center gap-1.5" style={{ color: "var(--text-muted)" }}>
-                      <Spinner size={11} /> running…
-                    </span>
-                  ) : (
-                    <input
-                      ref={promptInputRef}
-                      aria-label="RHEL SSH command prompt"
-                      value={cmdInput}
-                      onChange={(e) => setCmdInput(e.target.value)}
-                      onKeyDown={handlePromptKeyDown}
-                      autoFocus
-                      spellCheck={false}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      placeholder={selectedAlias ? "" : "Select a host on the left"}
-                      disabled={!selectedAlias}
-                      className="min-w-0 flex-1 bg-transparent outline-none font-mono text-[12px]"
-                      style={{ color: "var(--text-primary)", caretColor: "var(--accent)" }}
-                    />
-                  )}
-                </div>
-                <div ref={scrollEndRef} />
-              </div>
-            ) : (
+            {/* System Info pane */}
+            {view === "sysinfo" && (
               <div className="min-h-0 flex-1 overflow-auto p-4">
                 {sysErr && <InlineAlert tone="error" title={sysErr} className="mb-3" />}
                 {sysInfo ? (

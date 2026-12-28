@@ -581,6 +581,20 @@ export function rhelDisconnect(alias?: string): Promise<Record<string, unknown>>
   return invokeUnwrapped("rhel_disconnect", { alias: alias ?? null });
 }
 
+// ---- Native interactive SSH PTY terminal (MobaXterm-style) ----
+export function rhelPtyOpen(alias: string | undefined, cols: number, rows: number): Promise<string> {
+  return invoke("rhel_pty_open", { alias: alias ?? null, cols, rows });
+}
+export function rhelPtyWrite(sessionId: string, dataB64: string): Promise<void> {
+  return invoke("rhel_pty_write", { sessionId, dataB64 });
+}
+export function rhelPtyResize(sessionId: string, cols: number, rows: number): Promise<void> {
+  return invoke("rhel_pty_resize", { sessionId, cols, rows });
+}
+export function rhelPtyClose(sessionId: string): Promise<void> {
+  return invoke("rhel_pty_close", { sessionId });
+}
+
 // ---- DB (db-connector) engine control (independent fourth managed engine) ----
 export function dbStatus(): Promise<EngineStatus> {
   return invoke("db_status");

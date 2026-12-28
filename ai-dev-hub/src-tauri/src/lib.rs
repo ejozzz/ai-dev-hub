@@ -7,6 +7,7 @@ pub mod commands;
 pub mod configtpl;
 pub mod engine;
 pub mod gitlab;
+pub mod rhel_pty;
 pub mod state;
 pub mod store;
 
@@ -134,6 +135,10 @@ pub fn run() {
             commands::rhel_remove_credentials,
             commands::rhel_save_credentials,
             commands::rhel_disconnect,
+            commands::rhel_pty_open,
+            commands::rhel_pty_write,
+            commands::rhel_pty_resize,
+            commands::rhel_pty_close,
             commands::db_status,
             commands::db_start,
             commands::db_stop,

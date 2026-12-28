@@ -23,6 +23,10 @@ thiserror = "1"
 # GitLab module (G0): secure token storage + API client
 keyring = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Interactive RHEL SSH PTY terminal (reuses ~/.rhel_mcp/hosts.json Fernet store)
+base64 = "0.22"
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+russh = { version = "0.67.1", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

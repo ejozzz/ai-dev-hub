@@ -753,12 +753,14 @@ pub async fn rhel_start(state: State<'_, AppState>) -> Result<EngineStatus, Stri
 
 #[tauri::command]
 pub async fn rhel_stop(state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    state.rhel_pty.close_for_alias(None).await;
     let mut sup = state.rhel_supervisor.lock().await;
     Ok(sup.stop().await)
 }
 
 #[tauri::command]
 pub async fn rhel_restart(state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    state.rhel_pty.close_for_alias(None).await;
     let settings = store::load_settings();
     let (exe, args, env) = rhel_launch(&settings)?;
     let mut sup = state.rhel_supervisor.lock().await;
@@ -923,12 +925,53 @@ pub async fn rhel_disconnect(
     state: State<'_, AppState>,
     alias: Option<String>,
 ) -> Result<Value, String> {
+    state.rhel_pty.close_for_alias(alias.as_deref()).await;
     let sup = require_rhel_engine(&state).await?;
     let args = match alias {
         Some(a) => json!({ "alias": a }),
         None => json!({}),
     };
     sup.call_tool("rhel_disconnect", args).await
+}
+
+// ---- Native interactive SSH PTY commands (MobaXterm-style terminal) ----
+
+#[tauri::command]
+pub async fn rhel_pty_open(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    alias: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<String, String> {
+    state.rhel_pty.open_session(app, alias, cols, rows).await
+}
+
+#[tauri::command]
+pub async fn rhel_pty_write(
+    state: State<'_, AppState>,
+    session_id: String,
+    data_b64: String,
+) -> Result<(), String> {
+    state.rhel_pty.write(&session_id, &data_b64).await
+}
+
+#[tauri::command]
+pub async fn rhel_pty_resize(
+    state: State<'_, AppState>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.rhel_pty.resize(&session_id, cols, rows).await
+}
+
+#[tauri::command]
+pub async fn rhel_pty_close(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    state.rhel_pty.close(&session_id).await
 }
 
 // ---------------------------------------------------------------------------
