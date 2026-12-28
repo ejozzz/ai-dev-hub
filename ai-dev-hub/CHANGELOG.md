@@ -10,6 +10,11 @@ sync, updates this file, commits, and tags the release.
 
 
 
+
+## [0.9.0] - 2026-12-28
+
+Replaced the one-shot RHEL exec_command wrapper with real multi-tab interactive SSH PTY sessions powered by native Rust russh + fernet (reuses ~/.rhel_mcp/hosts.json without Python) and xterm.js + FitAddon. Added password/key/PAM keyboard-interactive auth, dynamic PTY resizing, Ctrl+Shift+C/V and right-click copy/paste, double-click Remote Files open/tail, and toggleable two-way folder sync (OSC 7 + bash title tracking).
+
 ## [0.8.0] - 2026-10-20
 
 Added the mcp-log-reader as a sixth independent managed engine: ingest multi-zip incident archives into a local cache and run native-ripgrep (bundled rg.exe) triage, trace search, incident-window slicing, and tailing. Frozen and bundled into the installer; added to the MCP config generator.

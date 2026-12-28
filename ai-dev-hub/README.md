@@ -6,7 +6,7 @@ Local-first and **port-free** — the app opens no listening TCP socket in produ
 
 ## Status
 
-Current version: **`v0.8.0`** — rebuilt on the **Graphite Workbench** design system (Tailwind CSS v4, `lucide-react`, bundled `Inter` & `JetBrains Mono`, dark/light themes, `Ctrl+K` command palette, collapsible `Ctrl+B` sidebar).
+Current version: **`v0.9.0`** — rebuilt on the **Graphite Workbench** design system (Tailwind CSS v4, `lucide-react`, bundled `Inter` & `JetBrains Mono`, dark/light themes, `Ctrl+K` command palette, collapsible `Ctrl+B` sidebar).
 
 ### Workbenches
 
