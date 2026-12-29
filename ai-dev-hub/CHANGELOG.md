@@ -11,6 +11,11 @@ sync, updates this file, commits, and tags the release.
 
 
 
+
+## [0.10.0] - 2026-12-29
+
+Added client-side ghost-text autocomplete in RHEL terminal (seeded from remote ~/.bash_history, compgen -c, local history, and live Remote Files entries; Tab/Right/End accept with vim/sudo safety guards), native remote file viewer/editor modal (rhel_read_file/rhel_write_file preserving perms/SELinux, read-only tail for >2 MiB logs, right-click menu), frameless custom titlebar with WindowControls, and FIFO PTY write serialization with stale browseDir and continuation-prompt ('>') guards.
+
 ## [0.9.0] - 2026-12-28
 
 Replaced the one-shot RHEL exec_command wrapper with real multi-tab interactive SSH PTY sessions powered by native Rust russh + fernet (reuses ~/.rhel_mcp/hosts.json without Python) and xterm.js + FitAddon. Added password/key/PAM keyboard-interactive auth, dynamic PTY resizing, Ctrl+Shift+C/V and right-click copy/paste, double-click Remote Files open/tail, and toggleable two-way folder sync (OSC 7 + bash title tracking).

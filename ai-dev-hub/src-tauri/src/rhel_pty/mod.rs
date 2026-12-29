@@ -6,6 +6,7 @@
 //! losslessly as base64 Tauri events (`rhel-pty-data` / `rhel-pty-closed`).
 
 pub mod creds;
+pub mod files;
 pub mod manager;
 
 pub use manager::PtyManager;

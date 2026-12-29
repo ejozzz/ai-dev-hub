@@ -77,11 +77,12 @@ export function GitlabScreen({
     <div className="flex h-full flex-col overflow-hidden">
       {/* 44px Header */}
       <header
-        className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b px-4"
+        data-tauri-drag-region
+        className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b pl-4 pr-[136px] select-none"
         style={{ borderColor: "var(--border-hairline)", background: "var(--bg-canvas)" }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[14px] font-semibold tracking-[-0.015em] shrink-0">GitLab</h1>
+        <div data-tauri-drag-region className="flex items-center gap-3 min-w-0">
+          <h1 data-tauri-drag-region className="text-[14px] font-semibold tracking-[-0.015em] shrink-0">GitLab</h1>
           {active && (
             <span
               className="font-mono text-[11.5px] truncate"

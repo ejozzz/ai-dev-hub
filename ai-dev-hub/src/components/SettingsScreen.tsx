@@ -39,10 +39,11 @@ export function SettingsScreen({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <header
-        className="flex h-[44px] shrink-0 items-center justify-between border-b px-5"
+        data-tauri-drag-region
+        className="flex h-[44px] shrink-0 items-center justify-between border-b pl-5 pr-[136px] select-none"
         style={{ borderColor: "var(--border-hairline)", background: "var(--bg-canvas)" }}
       >
-        <h1 className="text-[14px] font-semibold tracking-[-0.015em]">Settings</h1>
+        <h1 data-tauri-drag-region className="text-[14px] font-semibold tracking-[-0.015em]">Settings</h1>
         <div className="flex items-center gap-1">
           {tabs.map(([id, label]) => (
             <button

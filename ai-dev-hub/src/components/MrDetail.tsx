@@ -65,10 +65,11 @@ export function MrDetail({
     <div className="flex h-full flex-col overflow-hidden">
       {/* Focused 44px Header */}
       <header
-        className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b px-4"
+        data-tauri-drag-region
+        className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b pl-4 pr-[136px] select-none"
         style={{ borderColor: "var(--border-hairline)", background: "var(--bg-canvas)" }}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0">
           <Button variant="ghost" size="xs" icon={<ArrowLeft size={13} />} onClick={onBack}>
             Back
           </Button>

@@ -155,11 +155,12 @@ export function Dashboard({
     <div className="flex h-full flex-col overflow-hidden">
       {/* 44px Header */}
       <header
-        className="flex h-[44px] shrink-0 items-center justify-between border-b px-5"
+        data-tauri-drag-region
+        className="flex h-[44px] shrink-0 items-center justify-between border-b pl-5 pr-[136px] select-none"
         style={{ borderColor: "var(--border-hairline)" }}
       >
-        <div className="flex items-center gap-3">
-          <h1 className="text-[14px] font-semibold tracking-[-0.015em]">Home</h1>
+        <div data-tauri-drag-region className="flex items-center gap-3">
+          <h1 data-tauri-drag-region className="text-[14px] font-semibold tracking-[-0.015em]">Home</h1>
           <span
             className="font-mono tabular-nums text-[11.5px]"
             style={{ color: runningCount > 0 ? "var(--led-green)" : "var(--text-muted)" }}

@@ -4,7 +4,7 @@ import { Terminal as XTerm, ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { RotateCw, Wifi, WifiOff } from "lucide-react";
-import { rhelPtyClose, rhelPtyOpen, rhelPtyResize, rhelPtyWrite } from "../api/backend";
+import { rhelPtyClose, rhelPtyOpen, rhelPtyResize, rhelPtyWrite, rhelRunCommand } from "../api/backend";
 import { Button, Spinner } from "./ui/primitives";
 
 export interface PtyDataEvent {
@@ -20,15 +20,58 @@ export interface PtyClosedEvent {
 
 export type PtyConnState = "connecting" | "connected" | "closed" | "error";
 
+export interface TerminalEntryHint {
+  name: string;
+  isDir: boolean;
+}
+
 export interface RhelTerminalHandle {
   sendText: (text: string) => void;
   focus: () => void;
   fit: () => void;
   reconnect: () => void;
   isAlternateScreen: () => boolean;
+  isContinuationPrompt: () => boolean;
 }
 
 const textEncoder = new TextEncoder();
+const HISTORY_KEY_PREFIX = "ai-dev-hub:rhel-history:";
+const MAX_LOCAL_HISTORY = 300;
+
+const COMMON_RHEL_COMMANDS = [
+  "systemctl status ",
+  "systemctl restart ",
+  "systemctl start ",
+  "systemctl stop ",
+  "systemctl reload ",
+  "systemctl list-units --type=service",
+  "journalctl -xe",
+  "journalctl -f -u ",
+  "dnf install -y ",
+  "dnf search ",
+  "gitlab-runner status",
+  "gitlab-runner list",
+  "gitlab-runner register --url ",
+  "docker ps -a",
+  "docker logs -f ",
+  "podman ps -a",
+  "ss -tulpn",
+  "df -h",
+  "free -h",
+  "ls -la",
+  "tail -f ",
+  "tail -n 100 ",
+  "grep -rn ",
+  "find . -name ",
+  "chmod +x ",
+  "ps aux | grep ",
+];
+
+const PATH_CMD_RE =
+  /^(cd|cat|tail|head|less|more|vim|vi|nano|ls|ll|la|cp|mv|rm|chmod|chown|source|stat|file|du)\s+(?:-\S+\s+)*(\.\/)?([^\s/]*)$/i;
+const SECRET_PROMPT_RE = /\[sudo\]|password|passphrase|verification code|enter .*code|token:|secret:|otp/i;
+const SHELL_PROMPT_RE = /^(.*?(?:[$#>%])\s)(.*)$/;
+const REAL_PROMPT_PREFIX_RE = /(\[[^\]]+@[^\]]+\]|[^\s@]+@[^\s:]+|^(?:root|bash-\d|sh-\d))/;
 
 function encodeBase64(text: string): string {
   const bytes = textEncoder.encode(text);
@@ -49,6 +92,35 @@ function decodeBase64(b64: string): Uint8Array {
   return out;
 }
 
+function loadLocalHistory(alias: string): string[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY_PREFIX + alias);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalHistory(alias: string, items: string[]) {
+  try {
+    localStorage.setItem(HISTORY_KEY_PREFIX + alias, JSON.stringify(items.slice(0, MAX_LOCAL_HISTORY)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function pushHistoryItem(list: string[], cmd: string): string[] {
+  const clean = cmd.trim();
+  if (clean.length < 2) return list;
+  // Skip obvious inline secret patterns
+  if (/(--password|--token|-p\S+)\s*\S+/i.test(clean)) return list;
+  const filtered = list.filter((x) => x !== clean);
+  filtered.unshift(clean);
+  return filtered.slice(0, MAX_LOCAL_HISTORY);
+}
+
 function readTermTheme(): ITheme {
   const cs = getComputedStyle(document.documentElement);
   const bg = cs.getPropertyValue("--bg-canvas").trim() || "#0d1117";
@@ -56,7 +128,6 @@ function readTermTheme(): ITheme {
   const muted = cs.getPropertyValue("--text-muted").trim() || "#8b949e";
   const accent = cs.getPropertyValue("--accent").trim() || "#58a6ff";
 
-  // Detect light vs dark theme by parsing canvas luminance
   const isLight = (() => {
     const m = bg.match(/^#([0-9a-f]{6})$/i);
     if (!m) return false;
@@ -64,7 +135,7 @@ function readTermTheme(): ITheme {
     const r = (n >> 16) & 255;
     const g = (n >> 8) & 255;
     const b = n & 255;
-    return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+    return 0.299 * r + 0.587 * g + 0.114 * b > 155;
   })();
 
   if (isLight) {
@@ -122,6 +193,7 @@ interface Props {
   alias: string;
   hostLabel?: string;
   active: boolean;
+  entries?: TerminalEntryHint[];
   onStateChange?: (state: PtyConnState) => void;
   onCwdChange?: (cwd: string) => void;
 }
@@ -158,13 +230,24 @@ function parseTitleCwd(title: string): string | null {
   return null;
 }
 
+interface GhostOverlay {
+  suffix: string;
+  left: number;
+  top: number;
+  maxWidth: number;
+  fontSize: number;
+  lineHeight: number;
+}
+
 /**
- * Real interactive SSH + PTY terminal tab (xterm.js over `russh`).
- * Supports sudo password prompts, vim/nano/top/htop/less, Ctrl+C/D/Z, Tab
- * completion, colors, tail -f, shell state, and dynamic PTY resizing.
+ * Real interactive SSH + PTY terminal tab (xterm.js over `russh`) with:
+ * - Client-side dimmed ghost-text autocomplete seeded from remote ~/.bash_history,
+ *   PATH commands (`compgen -c`), local history, and live Remote Files entries.
+ * - Zero server-side installation required.
+ * - Automatic suppression inside vim/nano/top/less and password/sudo prompts.
  */
 export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function RhelTerminalTab(
-  { alias, hostLabel, active, onStateChange, onCwdChange },
+  { alias, hostLabel, active, entries = [], onStateChange, onCwdChange },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -175,6 +258,19 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
   activeRef.current = active;
   const lastCwdRef = useRef<string>("");
 
+  // Autocomplete state (refs avoid tearing down xterm on updates)
+  const entriesRef = useRef<TerminalEntryHint[]>(entries);
+  entriesRef.current = entries;
+  const localHistRef = useRef<string[]>(loadLocalHistory(alias));
+  const remoteHistRef = useRef<string[]>([]);
+  const remoteBinsRef = useRef<string[]>([]);
+  const ghostRef = useRef<string>("");
+  const currentTypedRef = useRef<string>("");
+  const dismissedForRef = useRef<string | null>(null);
+  const secretPromptRef = useRef<boolean>(false);
+  const updateGhostRef = useRef<() => void>(() => {});
+  const [ghostOverlay, setGhostOverlay] = useState<GhostOverlay | null>(null);
+
   const [connState, setConnState] = useState<PtyConnState>("connecting");
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [connAttempt, setConnAttempt] = useState(0);
@@ -183,6 +279,15 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
   onStateChangeRef.current = onStateChange;
   const onCwdChangeRef = useRef(onCwdChange);
   onCwdChangeRef.current = onCwdChange;
+  // Strictly serialize all PTY writes so rapid calls can never interleave over Tauri IPC.
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const enqueueWrite = (sid: string, text: string) => {
+    const payload = encodeBase64(text);
+    writeChainRef.current = writeChainRef.current
+      .then(() => rhelPtyWrite(sid, payload))
+      .catch(() => {});
+  };
 
   function updateState(next: PtyConnState, msg = "") {
     setConnState(next);
@@ -201,6 +306,7 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
       if (sid && term.cols > 0 && term.rows > 0) {
         rhelPtyResize(sid, term.cols, term.rows).catch(() => {});
       }
+      updateGhostRef.current();
     } catch {
       // Ignore transient fit errors while tab is hidden
     }
@@ -210,7 +316,7 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
     sendText(text: string) {
       const sid = sessionIdRef.current;
       if (!sid) return;
-      rhelPtyWrite(sid, encodeBase64(text)).catch(() => {});
+      enqueueWrite(sid, text);
       termRef.current?.focus();
     },
     focus() {
@@ -225,7 +331,118 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
     isAlternateScreen() {
       return termRef.current?.buffer.active.type === "alternate";
     },
+    isContinuationPrompt() {
+      const term = termRef.current;
+      if (!term || term.buffer.active.type === "alternate") return false;
+      const buf = term.buffer.active;
+      const line = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true) ?? "";
+      return /^(?:quote|dquote|bquote|pipe|heredoc)?>$/.test(line.trim());
+    },
   }));
+
+  // Reload host-specific history & seed remote ~/.bash_history + PATH commands once per alias
+  useEffect(() => {
+    localHistRef.current = loadLocalHistory(alias);
+    remoteHistRef.current = [];
+    remoteBinsRef.current = [];
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await rhelRunCommand(
+          "tail -n 500 ~/.bash_history 2>/dev/null; echo '__AI_DEV_HUB_CMDS__'; compgen -c 2>/dev/null | sort -u | head -n 600",
+          alias,
+          10
+        );
+        if (cancelled) return;
+        const out = String(res?.stdout ?? "");
+        const [histPart = "", cmdPart = ""] = out.split("__AI_DEV_HUB_CMDS__");
+        const seen = new Set<string>();
+        const hist: string[] = [];
+        const lines = histPart.split(/\r?\n/).reverse();
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t || t.startsWith("#") || t.length < 2 || t.length > 180) continue;
+          if (/(--password|--token|-p\S+)\s*\S+/i.test(t)) continue;
+          if (!seen.has(t)) {
+            seen.add(t);
+            hist.push(t);
+          }
+          if (hist.length >= 400) break;
+        }
+        const bins = cmdPart
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 2);
+        remoteHistRef.current = hist;
+        remoteBinsRef.current = bins;
+        updateGhostRef.current();
+      } catch {
+        // Non-fatal: local history & common commands still work
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [alias]);
+
+  // Compute ghost suggestion from current typed text on the live terminal line
+  const computeSuggestion = (typed: string): string | null => {
+    if (!typed) return null;
+
+    // 1. Check live current-directory path completion after common file/dir commands
+    const pathMatch = typed.match(PATH_CMD_RE);
+    if (pathMatch) {
+      const cmdVerb = pathMatch[1].toLowerCase();
+      const prefix = pathMatch[3] ?? "";
+      const entriesList = entriesRef.current;
+      if (prefix.length >= 1 && entriesList.length > 0) {
+        const sorted = [...entriesList].sort((a, b) => {
+          if (cmdVerb === "cd" && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+          if (cmdVerb !== "cd" && a.isDir !== b.isDir) return a.isDir ? 1 : -1;
+          return a.name.localeCompare(b.name);
+        });
+        const candidates = cmdVerb === "cd" ? sorted.filter((e) => e.isDir) : sorted;
+        const exactCase = candidates.find(
+          (e) => e.name.startsWith(prefix) && e.name !== prefix
+        );
+        const foldCase =
+          exactCase ??
+          candidates.find(
+            (e) => e.name.toLowerCase().startsWith(prefix.toLowerCase()) && e.name.toLowerCase() !== prefix.toLowerCase()
+          );
+        // Prefer history only if the user already typed a longer multi-word string that matches history
+        const histHit =
+          typed.length >= 4
+            ? [...localHistRef.current, ...remoteHistRef.current].find(
+                (h) => h.startsWith(typed) && h.length > typed.length
+              )
+            : null;
+        if (histHit) return histHit.slice(typed.length);
+        if (foldCase) {
+          const rest = foldCase.name.slice(prefix.length) + (foldCase.isDir ? "/" : "");
+          return rest || null;
+        }
+      }
+    }
+
+    if (typed.length < 2) return null;
+
+    // 2. Prioritize local history -> remote ~/.bash_history -> common RHEL commands -> PATH binaries
+    const pools = [
+      localHistRef.current,
+      remoteHistRef.current,
+      COMMON_RHEL_COMMANDS,
+      remoteBinsRef.current,
+    ];
+    for (const pool of pools) {
+      for (const item of pool) {
+        if (item.startsWith(typed) && item.length > typed.length) {
+          return item.slice(typed.length);
+        }
+      }
+    }
+    return null;
+  };
 
   // Initialize xterm instance once for this tab
   useEffect(() => {
@@ -249,21 +466,144 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
     termRef.current = term;
     fitRef.current = fit;
 
-    // Initial fit on next frame
+    const clearGhost = () => {
+      ghostRef.current = "";
+      setGhostOverlay(null);
+    };
+
+    const updateGhost = () => {
+      if (!activeRef.current) {
+        clearGhost();
+        return;
+      }
+      const buf = term.buffer.active;
+      if (buf.type === "alternate") {
+        secretPromptRef.current = false;
+        currentTypedRef.current = "";
+        clearGhost();
+        return;
+      }
+
+      const row = buf.getLine(buf.baseY + buf.cursorY);
+      const rawLine = row ? row.translateToString(false) : "";
+      const cursorX = buf.cursorX;
+
+      if (SECRET_PROMPT_RE.test(rawLine)) {
+        secretPromptRef.current = true;
+        currentTypedRef.current = "";
+        clearGhost();
+        return;
+      }
+      secretPromptRef.current = false;
+
+      // Require cursor to be at the end of visible line content
+      if (rawLine.slice(cursorX).trim().length > 0) {
+        clearGhost();
+        return;
+      }
+
+      const m = rawLine.match(SHELL_PROMPT_RE);
+      if (!m) {
+        currentTypedRef.current = "";
+        clearGhost();
+        return;
+      }
+      const promptPart = m[1];
+      if (!REAL_PROMPT_PREFIX_RE.test(promptPart)) {
+        currentTypedRef.current = "";
+        clearGhost();
+        return;
+      }
+      if (cursorX < promptPart.length) {
+        currentTypedRef.current = "";
+        clearGhost();
+        return;
+      }
+
+      const typed = rawLine.slice(promptPart.length, cursorX);
+      currentTypedRef.current = typed;
+
+      if (!typed || dismissedForRef.current === typed) {
+        clearGhost();
+        return;
+      }
+      if (dismissedForRef.current !== null && dismissedForRef.current !== typed) {
+        dismissedForRef.current = null;
+      }
+
+      const suffix = computeSuggestion(typed);
+      if (!suffix) {
+        clearGhost();
+        return;
+      }
+
+      const screenEl = el.querySelector(".xterm-screen") as HTMLElement | null;
+      if (!screenEl || term.cols <= 0 || term.rows <= 0) {
+        clearGhost();
+        return;
+      }
+      const wrapRect = el.getBoundingClientRect();
+      const screenRect = screenEl.getBoundingClientRect();
+      const cellW = screenRect.width / term.cols;
+      const cellH = screenRect.height / term.rows;
+      const left = screenRect.left - wrapRect.left + cursorX * cellW;
+      const top = screenRect.top - wrapRect.top + buf.cursorY * cellH;
+      const maxWidth = Math.max(0, screenRect.right - wrapRect.left - left - 2);
+
+      if (maxWidth < cellW) {
+        clearGhost();
+        return;
+      }
+
+      ghostRef.current = suffix;
+      setGhostOverlay({
+        suffix,
+        left,
+        top,
+        maxWidth,
+        fontSize: 13,
+        lineHeight: cellH,
+      });
+    };
+
+    let ghostRaf = 0;
+    const scheduleGhostUpdate = () => {
+      if (ghostRaf) return;
+      ghostRaf = requestAnimationFrame(() => {
+        ghostRaf = 0;
+        updateGhost();
+      });
+    };
+    updateGhostRef.current = scheduleGhostUpdate;
+
     const raf = requestAnimationFrame(() => {
       safeFitAndResize();
       if (activeRef.current) term.focus();
     });
 
-    // Forward raw keystrokes & paste directly to remote PTY
     const dataDisp = term.onData((data) => {
       const sid = sessionIdRef.current;
       if (!sid) return;
-      rhelPtyWrite(sid, encodeBase64(data)).catch(() => {});
+      if (data === "\r" || data === "\n") {
+        // Save safe shell commands into per-host local history
+        if (!secretPromptRef.current && term.buffer.active.type !== "alternate") {
+          const typed = currentTypedRef.current.trim();
+          if (typed.length >= 2) {
+            const next = pushHistoryItem(localHistRef.current, typed);
+            localHistRef.current = next;
+            saveLocalHistory(alias, next);
+          }
+        }
+        dismissedForRef.current = null;
+        clearGhost();
+      }
+      enqueueWrite(sid, data);
     });
 
+    const cursorDisp = term.onCursorMove(scheduleGhostUpdate);
+    const parseDisp = term.onWriteParsed(scheduleGhostUpdate);
+
     // Track remote shell CWD silently via OSC 7 (standard) and OSC 0/2 title
-    // (emitted automatically by default RHEL `/etc/bashrc` PROMPT_COMMAND).
     const emitCwd = (nextPath: string | null) => {
       if (!nextPath) return;
       if (nextPath === lastCwdRef.current) return;
@@ -278,8 +618,10 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
       emitCwd(parseTitleCwd(title));
     });
 
-    // Standard terminal shortcuts: Ctrl+Shift+C copy, Ctrl+Shift+V paste.
-    // Plain Ctrl+C stays untouched so it sends SIGINT (\x03) to remote SSH!
+    // Terminal shortcuts:
+    // - Ctrl+Shift+C/V: copy/paste (keeps plain Ctrl+C for remote SIGINT!)
+    // - Right Arrow / End: accept ghost suggestion when visible
+    // - Escape: dismiss current ghost suggestion when visible
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== "keydown") return true;
       const isMod = ev.ctrlKey && ev.shiftKey;
@@ -293,9 +635,31 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
           ?.readText()
           .then((txt) => {
             const sid = sessionIdRef.current;
-            if (txt && sid) rhelPtyWrite(sid, encodeBase64(txt)).catch(() => {});
+            if (txt && sid) enqueueWrite(sid, txt);
           })
           .catch(() => {});
+        return false;
+      }
+      if (
+        ghostRef.current &&
+        !ev.ctrlKey &&
+        !ev.altKey &&
+        !ev.metaKey &&
+        !ev.shiftKey &&
+        (ev.key === "Tab" || ev.key === "ArrowRight" || ev.key === "End")
+      ) {
+        ev.preventDefault();
+        const sid = sessionIdRef.current;
+        const suffix = ghostRef.current;
+        clearGhost();
+        if (sid && suffix) {
+          enqueueWrite(sid, suffix);
+        }
+        return false;
+      }
+      if (ghostRef.current && ev.key === "Escape" && !ev.ctrlKey && !ev.altKey) {
+        dismissedForRef.current = currentTypedRef.current;
+        clearGhost();
         return false;
       }
       return true;
@@ -313,14 +677,13 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
           ?.readText()
           .then((txt) => {
             const sid = sessionIdRef.current;
-            if (txt && sid) rhelPtyWrite(sid, encodeBase64(txt)).catch(() => {});
+            if (txt && sid) enqueueWrite(sid, txt);
           })
           .catch(() => {});
       }
     };
     el.addEventListener("contextmenu", onContextMenu);
 
-    // ResizeObserver -> fit + notify remote PTY window_change
     let resizeTimer: number | undefined;
     const ro = new ResizeObserver(() => {
       window.clearTimeout(resizeTimer);
@@ -328,7 +691,6 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
     });
     ro.observe(el);
 
-    // Keep xterm colors synced if user toggles dark/light mode
     const themeObs = new MutationObserver(() => {
       term.options.theme = readTermTheme();
     });
@@ -339,18 +701,27 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
 
     return () => {
       cancelAnimationFrame(raf);
+      if (ghostRaf) cancelAnimationFrame(ghostRaf);
       window.clearTimeout(resizeTimer);
       el.removeEventListener("contextmenu", onContextMenu);
       ro.disconnect();
       themeObs.disconnect();
       dataDisp.dispose();
+      cursorDisp.dispose();
+      parseDisp.dispose();
       osc7Disp.dispose();
       titleDisp.dispose();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      updateGhostRef.current = () => {};
     };
-  }, []);
+  }, [alias]);
+
+  // Re-evaluate ghost text if live Remote Files entries update while typing
+  useEffect(() => {
+    updateGhostRef.current();
+  }, [entries]);
 
   // Open SSH PTY session (and re-open when user clicks Reconnect)
   useEffect(() => {
@@ -386,7 +757,6 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
       updateState("connecting", `Connecting to ${hostLabel || alias}…`);
       term.writeln(`\x1b[90mConnecting to ${alias}${hostLabel ? ` (${hostLabel})` : ""}…\x1b[0m`);
 
-      // Subscribe BEFORE opening so zero initial MOTD bytes can be dropped
       unlistenData = await listen<PtyDataEvent>("rhel-pty-data", (ev) => {
         const sid = sessionIdRef.current;
         if (!sid) {
@@ -423,7 +793,6 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
         sessionIdRef.current = sid;
         updateState("connected");
 
-        // Flush any events that arrived during the invoke handshake
         for (const ev of pendingData) {
           if (ev.session_id === sid) handleData(ev);
         }
@@ -468,7 +837,10 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
 
   // Refit & focus whenever this tab becomes the active visible tab
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setGhostOverlay(null);
+      return;
+    }
     const raf = requestAnimationFrame(() => {
       safeFitAndResize();
       termRef.current?.focus();
@@ -523,12 +895,34 @@ export const RhelTerminalTab = forwardRef<RhelTerminalHandle, Props>(function Rh
         </div>
       )}
 
-      {/* Real xterm.js canvas */}
+      {/* Real xterm.js canvas + cursor-anchored ghost autocomplete overlay */}
       <div
         ref={containerRef}
-        className="min-h-0 flex-1 w-full overflow-hidden p-2"
+        className="relative min-h-0 flex-1 w-full overflow-hidden p-2"
         onClick={() => termRef.current?.focus()}
-      />
+      >
+        {active && ghostOverlay && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none select-none overflow-hidden whitespace-pre"
+            style={{
+              position: "absolute",
+              left: ghostOverlay.left,
+              top: ghostOverlay.top,
+              maxWidth: ghostOverlay.maxWidth,
+              height: ghostOverlay.lineHeight,
+              lineHeight: `${ghostOverlay.lineHeight}px`,
+              fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              fontSize: `${ghostOverlay.fontSize}px`,
+              color: "var(--text-muted)",
+              opacity: 0.55,
+              zIndex: 5,
+            }}
+          >
+            {ghostOverlay.suffix}
+          </div>
+        )}
+      </div>
     </div>
   );
 });

@@ -974,6 +974,26 @@ pub async fn rhel_pty_close(
     state.rhel_pty.close(&session_id).await
 }
 
+// ---- Remote file read/write for MobaXterm-style view & edit ----
+
+#[tauri::command]
+pub async fn rhel_read_file(
+    alias: Option<String>,
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<crate::rhel_pty::files::RemoteFileContent, String> {
+    crate::rhel_pty::files::read_remote_file(alias, path, max_bytes).await
+}
+
+#[tauri::command]
+pub async fn rhel_write_file(
+    alias: Option<String>,
+    path: String,
+    content: String,
+) -> Result<u64, String> {
+    crate::rhel_pty::files::write_remote_file(alias, path, content).await
+}
+
 // ---------------------------------------------------------------------------
 // DB (db-connector) managed engine (FEAT-003) — a FOURTH, FULLY INDEPENDENT
 // engine.

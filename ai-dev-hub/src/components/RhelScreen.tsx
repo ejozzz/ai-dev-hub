@@ -15,6 +15,9 @@ import {
   Link2,
   X,
   FolderSync,
+  Copy,
+  FilePenLine,
+  ScrollText,
 } from "lucide-react";
 import {
   EngineStatus,
@@ -41,6 +44,7 @@ import {
 } from "./ui/primitives";
 import { Modal, useOverlay } from "./ui/Overlay";
 import { PtyConnState, RhelTerminalHandle, RhelTerminalTab } from "./RhelTerminalTab";
+import { RemoteFileModal } from "./RemoteFileModal";
 
 interface HostRow {
   alias: string;
@@ -212,11 +216,37 @@ export function RhelScreen({
   const [fsError, setFsError] = useState<string | null>(null);
   const cwdSyncTimerRef = useRef<number | undefined>(undefined);
   const lastBrowsedRef = useRef<{ alias: string; path: string }>({ alias: "", path: "" });
+  const browseSeqRef = useRef(0);
 
   // Sysinfo
   const [sysInfo, setSysInfo] = useState<string | null>(null);
   const [sysErr, setSysErr] = useState<string | null>(null);
   const [sysBusy, setSysBusy] = useState(false);
+
+  // Remote file editor modal & context menu
+  const [editingFile, setEditingFile] = useState<{ alias: string; path: string } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    entry: RemoteEntry;
+    fullPath: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+    };
+  }, [ctxMenu]);
 
   const selectedHost = useMemo(
     () => hosts.find((h) => h.alias === selectedAlias) ?? null,
@@ -307,6 +337,7 @@ export function RhelScreen({
       const alias = aliasOverride ?? selectedAlias;
       if (!running || !alias) return;
       if (/[\0\r\n]/.test(targetPath)) return;
+      const reqId = ++browseSeqRef.current;
       setFsLoading(true);
       setFsError(null);
       try {
@@ -321,6 +352,7 @@ export function RhelScreen({
             ? "pwd && ls -la --color=never ~"
             : `cd ${cdExpr} && pwd && ls -la --color=never`;
         const res = await rhelRunCommand(cmd, alias, 20);
+        if (reqId !== browseSeqRef.current) return;
         const stdout = String(res?.stdout ?? "");
         const stderr = String(res?.stderr ?? "").trim();
         if (res && res.success === false) {
@@ -338,19 +370,26 @@ export function RhelScreen({
         setEntries(parseLsOutput(lsBody));
 
         // When navigating in Remote Files with Follow ON, also `cd` the active terminal
-        // for this host (unless a full-screen app like vim/top/less is open).
+        // for this host (unless a full-screen app or continuation prompt `> ` is active).
         if (opts?.syncTerminal && followTerm) {
           const tab = tabs.find((t) => t.id === activeTabId && t.alias === alias);
           const handle = tab ? termRefs.current.get(tab.id) : undefined;
-          if (tab && tab.state === "connected" && handle && !handle.isAlternateScreen()) {
+          if (
+            tab &&
+            tab.state === "connected" &&
+            handle &&
+            !handle.isAlternateScreen() &&
+            !handle.isContinuationPrompt()
+          ) {
             const cdTarget = targetPath === "~" ? "~" : shellQuote(resolvedPwd);
             handle.sendText(`cd ${cdTarget}\r`);
           }
         }
       } catch (e) {
+        if (reqId !== browseSeqRef.current) return;
         setFsError(String(e));
       } finally {
-        setFsLoading(false);
+        if (reqId === browseSeqRef.current) setFsLoading(false);
       }
     },
     [running, selectedAlias, followTerm, tabs, activeTabId]
@@ -437,6 +476,12 @@ export function RhelScreen({
     if (!activeTabId) return;
     const handle = termRefs.current.get(activeTabId);
     if (!handle) return;
+    if (handle.isContinuationPrompt()) {
+      toast.info("Terminal is waiting at a '>' prompt — press Ctrl+C in the terminal first.");
+      setView("terminal");
+      handle.focus();
+      return;
+    }
     setView("terminal");
     handle.sendText(`${cmd}\r`);
   }
@@ -476,10 +521,27 @@ export function RhelScreen({
   function handleEntryDoubleClick(entry: RemoteEntry) {
     if (entry.isDir) {
       browseDir(joinRemotePath(cwd, entry.name), undefined, { syncTerminal: true });
-    } else if (activeTabId) {
-      const fullPath = joinRemotePath(cwd, entry.name);
-      sendToActiveTerminal(`tail -n 100 -- ${shellQuote(fullPath)}`);
+    } else if (selectedAlias) {
+      setEditingFile({ alias: selectedAlias, path: joinRemotePath(cwd, entry.name) });
     }
+  }
+
+  function handleEntryContextMenu(e: React.MouseEvent, entry: RemoteEntry) {
+    e.preventDefault();
+    setSelectedEntry(entry.name);
+    const fullPath = joinRemotePath(cwd, entry.name);
+    const menuW = 196;
+    const menuH = entry.isDir ? 110 : 180;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), entry, fullPath });
+  }
+
+  function copyRemotePath(p: string) {
+    navigator.clipboard?.writeText(p).then(
+      () => toast.info("Path copied"),
+      () => toast.error("Failed to copy path")
+    );
   }
 
   async function onFetchSysInfo() {
@@ -767,10 +829,11 @@ export function RhelScreen({
                         type="button"
                         onClick={() => setSelectedEntry(entry.name)}
                         onDoubleClick={() => handleEntryDoubleClick(entry)}
+                        onContextMenu={(e) => handleEntryContextMenu(e, entry)}
                         title={`${entry.perms}  ${entry.modified}\n${
                           entry.isDir
-                            ? "Double-click to open folder"
-                            : "Double-click to tail in active terminal"
+                            ? "Double-click to open folder · Right-click for options"
+                            : "Double-click to view/edit · Right-click for options"
                         }`}
                         className="wb-ease flex h-[25px] w-full shrink-0 items-center gap-1.5 rounded-[4px] px-1.5 text-left text-[11.5px] cursor-pointer hover:bg-[var(--bg-hover)] select-none"
                         style={{ background: isSel ? "var(--bg-active)" : undefined }}
@@ -876,7 +939,7 @@ export function RhelScreen({
                     className="hidden xl:inline text-[10px] font-mono mr-1"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    Ctrl+Shift+C/V · Right-click paste
+                    Tab/→ accept · Ctrl+Shift+C/V
                   </span>
                 )}
                 <button
@@ -940,6 +1003,7 @@ export function RhelScreen({
                     alias={t.alias}
                     hostLabel={t.hostLabel}
                     active={view === "terminal" && t.id === activeTabId}
+                    entries={t.id === activeTabId ? entries : []}
                     onStateChange={(nextState) => {
                       setTabs((prev) =>
                         prev.map((row) => (row.id === t.id ? { ...row, state: nextState } : row))
@@ -996,6 +1060,133 @@ export function RhelScreen({
           loadHosts();
         }}
       />
+
+      {editingFile && (
+        <RemoteFileModal
+          open={Boolean(editingFile)}
+          alias={editingFile.alias}
+          path={editingFile.path}
+          onClose={() => setEditingFile(null)}
+          onOpenInTerminal={(p, useSudo) => {
+            setEditingFile(null);
+            if (!activeTabId) return;
+            sendToActiveTerminal(`${useSudo ? "sudo " : ""}vi -- ${shellQuote(p)}`);
+          }}
+          onSaved={() => {
+            if (cwd) browseDir(cwd, editingFile.alias);
+          }}
+        />
+      )}
+
+      {ctxMenu && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="fixed z-50 w-[196px] rounded-[6px] border py-1 shadow-xl text-[12px]"
+          style={{
+            left: ctxMenu.x,
+            top: ctxMenu.y,
+            background: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+          }}
+        >
+          {ctxMenu.entry.isDir ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = ctxMenu.fullPath;
+                  setCtxMenu(null);
+                  browseDir(p, undefined, { syncTerminal: true });
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Folder size={12} style={{ color: "var(--led-amber)" }} /> Open folder
+              </button>
+              <button
+                type="button"
+                disabled={!activeTabId}
+                onClick={() => {
+                  const p = ctxMenu.fullPath;
+                  setCtxMenu(null);
+                  sendToActiveTerminal(`cd ${shellQuote(p)}`);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Terminal size={12} style={{ color: "var(--text-secondary)" }} /> cd in terminal
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = ctxMenu.fullPath;
+                  setCtxMenu(null);
+                  if (selectedAlias) setEditingFile({ alias: selectedAlias, path: p });
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <FilePenLine size={12} style={{ color: "var(--accent)" }} /> View / Edit
+              </button>
+              <button
+                type="button"
+                disabled={!activeTabId}
+                onClick={() => {
+                  const p = ctxMenu.fullPath;
+                  setCtxMenu(null);
+                  sendToActiveTerminal(`tail -n 100 -- ${shellQuote(p)}`);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <ScrollText size={12} style={{ color: "var(--text-secondary)" }} /> Tail 100 lines
+              </button>
+              <button
+                type="button"
+                disabled={!activeTabId}
+                onClick={() => {
+                  const p = ctxMenu.fullPath;
+                  setCtxMenu(null);
+                  sendToActiveTerminal(`tail -f -- ${shellQuote(p)}`);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <ScrollText size={12} style={{ color: "var(--led-green)" }} /> Follow log (tail -f)
+              </button>
+              <button
+                type="button"
+                disabled={!activeTabId}
+                onClick={() => {
+                  const p = ctxMenu.fullPath;
+                  setCtxMenu(null);
+                  sendToActiveTerminal(`vi -- ${shellQuote(p)}`);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Terminal size={12} style={{ color: "var(--text-secondary)" }} /> Open in vi
+              </button>
+            </>
+          )}
+          <div className="my-1 border-t" style={{ borderColor: "var(--border-hairline)" }} />
+          <button
+            type="button"
+            onClick={() => {
+              const p = ctxMenu.fullPath;
+              setCtxMenu(null);
+              copyRemotePath(p);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <Copy size={12} /> Copy path
+          </button>
+        </div>
+      )}
     </div>
   );
 }

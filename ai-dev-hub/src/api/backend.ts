@@ -595,6 +595,39 @@ export function rhelPtyClose(sessionId: string): Promise<void> {
   return invoke("rhel_pty_close", { sessionId });
 }
 
+export interface RemoteFileContent {
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+  tail_mode: boolean;
+  is_binary: boolean;
+  permissions: string;
+  owner: string;
+}
+export function rhelReadFile(
+  alias: string | undefined,
+  path: string,
+  maxBytes?: number
+): Promise<RemoteFileContent> {
+  return invoke("rhel_read_file", {
+    alias: alias ?? null,
+    path,
+    maxBytes: maxBytes ?? null,
+  });
+}
+export function rhelWriteFile(
+  alias: string | undefined,
+  path: string,
+  content: string
+): Promise<number> {
+  return invoke("rhel_write_file", {
+    alias: alias ?? null,
+    path,
+    content,
+  });
+}
+
 // ---- DB (db-connector) engine control (independent fourth managed engine) ----
 export function dbStatus(): Promise<EngineStatus> {
   return invoke("db_status");

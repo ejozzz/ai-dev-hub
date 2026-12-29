@@ -6,14 +6,14 @@ Local-first and **port-free** — the app opens no listening TCP socket in produ
 
 ## Status
 
-Current version: **`v0.9.0`** — rebuilt on the **Graphite Workbench** design system (Tailwind CSS v4, `lucide-react`, bundled `Inter` & `JetBrains Mono`, dark/light themes, `Ctrl+K` command palette, collapsible `Ctrl+B` sidebar).
+Current version: **`v0.10.0`** — rebuilt on the **Graphite Workbench** design system (frameless custom titlebar, Tailwind CSS v4, `lucide-react`, bundled `Inter` & `JetBrains Mono`, dark/light themes, `Ctrl+K` command palette, collapsible `Ctrl+B` sidebar).
 
 ### Workbenches
 
 - **Home (Dashboard)** — Daemon-style overview of all 6 managed MCP engines with inline Start / Stop / Restart switches and repo index status.
 - **Hub Engine (`code-context`)** — Dense repository index table with incremental refresh (`refresh_repo`), full re-index, job polling, and 340px inspector drawer.
 - **GitLab & Release Audit** — MR review, branch/ref comparison workbench, unified diff viewer, and local `git` patch-id Release Audit reconciliation.
-- **RHEL Server (`RHEL-MCP`)** — Real multi-tab interactive SSH PTY workbench powered by native Rust `russh` + `xterm.js` (reuses encrypted `~/.rhel_mcp/hosts.json` via `fernet`, no Python needed for the shell). Supports `sudo` password prompts, `vim`/`nano`/`top`/`htop`/`less`, `tail -f`, `Tab` completion, `Ctrl+C`/`D`/`Z`, key/password/PAM keyboard-interactive auth, dynamic window resize, double-click remote file browser (`folder` to open, `file` to `tail -n 100`), and toggleable two-way folder sync (`Link2` icon, OSC 7 + bash title tracking).
+- **RHEL Server (`RHEL-MCP`)** — Real multi-tab interactive SSH PTY workbench powered by native Rust `russh` + `xterm.js` (reuses encrypted `~/.rhel_mcp/hosts.json` via `fernet`, no Python needed). Supports `sudo` password prompts, `vim`/`nano`/`top`/`htop`/`less`, `tail -f`, `Ctrl+C`/`D`/`Z`, key/password/PAM keyboard-interactive auth, dynamic window resize, client-side ghost-text autocomplete (seeded from remote `~/.bash_history`, `compgen -c`, local history, and live Remote Files entries; `Tab`/`→`/`End` to accept, auto-suppressed on `vim`/`sudo`), native remote **View / Edit** file modal (`rhel_read_file`/`rhel_write_file` with line numbers, `Ctrl+S`, SELinux/perms preservation, read-only tail for >2 MiB logs), right-click file/folder context menu, and toggleable two-way folder sync (OSC 7 + bash title tracking, FIFO write serialization).
 - **Database (`db-connector`)** — 3-pane Oracle/SQL explorer with schema filter, table/column browser, line-numbered SQL IDE (`sql-formatter` PL/SQL formatting, syntax highlighting, context-aware autocomplete for tables/columns/keywords/functions), and CSV/JSON copy.
 - **Windows Server (`winserver-connector`)** — Host rail, PowerShell / IIS / Services / Events / Log Tail tabs, and 1-click native Windows **RDP** launcher (`mstsc.exe`, no plaintext password stored in `.rdp` files).
 - **Memory Engine (`mcp-memory`)** — Human-readable viewer for recalled memories, learned style profiles, and project knowledge (supports both bundled markdown and JSON outputs, with filter boxes and a Raw JSON toggle).
@@ -29,7 +29,9 @@ Current version: **`v0.9.0`** — rebuilt on the **Graphite Workbench** design s
 | `Ctrl+Space` | Trigger SQL autocomplete (Database) |
 | `Shift+Alt+F` / `Ctrl+Shift+F` | Format SQL query (Database) |
 | `Ctrl+Enter` | Run selected or full SQL query (Database) |
+| `Tab` / `→` / `End` | Accept ghost autocomplete suggestion in RHEL terminal (falls back to bash `Tab`) |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in RHEL terminal (`Ctrl+C` sends SIGINT) |
+| `Ctrl+S` | Save open file in RHEL remote file editor |
 | `Ctrl+L` | Clear screen (native in RHEL SSH shell) |
 
 ## Prerequisites
@@ -100,14 +102,15 @@ ai-dev-hub/
 │   ├── hooks/useIndexJobs.ts    # unified indexing job poller
 │   ├── store/gitlabProject.ts   # Zustand GitLab project state
 │   └── components/
-│       ├── ui/                  # primitives, Overlay, EngineHeaderBar, CommandPalette
+│       ├── ui/                  # primitives, Overlay, EngineHeaderBar, WindowControls, CommandPalette
 │       ├── Dashboard.tsx        # daemon overview
 │       ├── EngineScreen.tsx     # Hub Engine wrapper
 │       ├── RepoDashboard.tsx    # repo index table + inspector drawer
 │       ├── DbScreen.tsx         # 3-pane Oracle SQL explorer
 │       ├── SqlEditor.tsx        # formatter, highlighter & autocomplete
 │       ├── RhelScreen.tsx       # MobaXterm-style SSH tabs & two-way folder browser
-│       ├── RhelTerminalTab.tsx  # xterm.js + FitAddon real PTY session tab
+│       ├── RhelTerminalTab.tsx  # xterm.js + FitAddon real PTY session tab + ghost autocomplete
+│       ├── RemoteFileModal.tsx  # MobaXterm-style remote file viewer & editor (Ctrl+S)
 │       ├── WinScreen.tsx        # Windows Server workbench + RDP launcher
 │       ├── MemoryScreen.tsx     # human-readable memory / style / project viewer
 │       ├── LogReaderScreen.tsx  # 3-zone incident log explorer

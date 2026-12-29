@@ -30,6 +30,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { OverlayProvider, useOverlay } from "./components/ui/Overlay";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { StatusDot, cn, Kbd } from "./components/ui/primitives";
+import { WindowControls } from "./components/ui/WindowControls";
 import {
   type EngineStatus,
   dbRestart,
@@ -379,6 +380,7 @@ function Shell() {
         <div className="flex h-full w-[216px] shrink-0 flex-col">
           {/* Brand + top Expand/Collapse toggle (always in the top-left spot) */}
           <div
+            data-tauri-drag-region
             className="flex h-[44px] shrink-0 items-center justify-between border-b px-3"
             style={{ borderColor: "var(--border-hairline)" }}
           >
@@ -393,6 +395,7 @@ function Shell() {
             >
               <BrandGlyph />
               <span
+                data-tauri-drag-region
                 className="truncate text-[13px] font-semibold tracking-[-0.015em] whitespace-nowrap"
                 style={{
                   opacity: collapsed ? 0 : 1,
@@ -689,6 +692,8 @@ function Shell() {
         theme={theme}
         onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
       />
+
+      <WindowControls />
     </div>
   );
 }

@@ -139,6 +139,8 @@ pub fn run() {
             commands::rhel_pty_write,
             commands::rhel_pty_resize,
             commands::rhel_pty_close,
+            commands::rhel_read_file,
+            commands::rhel_write_file,
             commands::db_status,
             commands::db_start,
             commands::db_stop,

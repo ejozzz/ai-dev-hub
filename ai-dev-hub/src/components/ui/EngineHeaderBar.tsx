@@ -70,10 +70,13 @@ export function EngineHeaderBar({
   return (
     <div className="shrink-0">
       <header
-        className="flex h-[44px] items-center gap-3 border-b px-4"
+        data-tauri-drag-region
+        className="flex h-[44px] items-center gap-3 border-b pl-4 pr-[136px] select-none"
         style={{ borderColor: "var(--border-hairline)", background: "var(--bg-canvas)" }}
       >
-        <h1 className="text-[14px] font-semibold tracking-[-0.015em] shrink-0">{title}</h1>
+        <h1 data-tauri-drag-region className="text-[14px] font-semibold tracking-[-0.015em] shrink-0">
+          {title}
+        </h1>
 
         <span
           aria-live="polite"
@@ -118,7 +121,7 @@ export function EngineHeaderBar({
           </div>
         )}
 
-        <div className="flex-1" />
+        <div data-tauri-drag-region className="flex-1 h-full" />
 
         <div className="flex items-center gap-1.5 shrink-0">
           {!running ? (

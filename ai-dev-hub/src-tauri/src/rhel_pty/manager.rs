@@ -298,8 +298,8 @@ impl PtyManager {
     }
 }
 
-async fn authenticate(
-    handle: &mut client::Handle<SshClientHandler>,
+pub(crate) async fn authenticate<H: client::Handler>(
+    handle: &mut client::Handle<H>,
     profile: &HostProfile,
 ) -> Result<(), String> {
     let user = profile.username.clone();
