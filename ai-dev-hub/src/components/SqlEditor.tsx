@@ -22,6 +22,59 @@ export function formatOracleSql(sql: string): string {
   });
 }
 
+export function formatJsonQuery(text: string): string {
+  return JSON.stringify(JSON.parse(text), null, 2);
+}
+
+/* ---- Lightweight JSON syntax highlighter (for MongoDB queries) ---- */
+function highlightJson(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const re =
+    /("(?:\\.|[^"\\])*"\s*:)|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  let last = 0;
+  let idx = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) {
+      nodes.push(<span key={idx++}>{text.slice(last, m.index)}</span>);
+    }
+    const tok = m[0];
+    let color: string | undefined;
+    let fontWeight: number | undefined;
+    if (m[1]) {
+      // Split key string from trailing colon/whitespace
+      const colonIdx = tok.lastIndexOf(":");
+      nodes.push(
+        <span key={idx++} style={{ color: "var(--sql-kw)", fontWeight: 500 }}>
+          {tok.slice(0, colonIdx)}
+        </span>
+      );
+      nodes.push(<span key={idx++}>{tok.slice(colonIdx)}</span>);
+      last = re.lastIndex;
+      continue;
+    } else if (m[2]) {
+      color = "var(--sql-str)";
+    } else if (m[3]) {
+      color = "var(--sql-fn)";
+      fontWeight = 500;
+    } else if (m[4]) {
+      color = "var(--sql-num)";
+    }
+    nodes.push(
+      <span key={idx++} style={{ color, fontWeight }}>
+        {tok}
+      </span>
+    );
+    last = re.lastIndex;
+  }
+  if (last < text.length) {
+    nodes.push(<span key={idx++}>{text.slice(last)}</span>);
+  }
+  if (text.endsWith("\n")) nodes.push(<span key={idx++}> </span>);
+  return nodes;
+}
+
 const SQL_KEYWORDS = [
   "SELECT", "DISTINCT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "EXISTS",
   "BETWEEN", "LIKE", "IS", "NULL", "AS", "JOIN", "INNER JOIN", "LEFT JOIN",
@@ -148,7 +201,8 @@ export function SqlEditor({
   tables,
   columnsByTable,
   onRequestTableColumns,
-  placeholder = "-- Write a read-only SELECT or WITH query… (Ctrl+Space for suggestions)",
+  mode = "sql",
+  placeholder,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -157,8 +211,15 @@ export function SqlEditor({
   tables: SqlTableRef[];
   columnsByTable: Record<string, SqlColumnRef[]>;
   onRequestTableColumns?: (tableName: string) => void;
+  mode?: "sql" | "json";
   placeholder?: string;
 }) {
+  const isJson = mode === "json";
+  const resolvedPlaceholder =
+    placeholder ??
+    (isJson
+      ? '{\n  "collection": "orders",\n  "operation": "find",\n  "filter": {},\n  "limit": 100\n}'
+      : "-- Write a read-only SELECT or WITH query… (Ctrl+Space for suggestions)");
   const taRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
@@ -168,7 +229,10 @@ export function SqlEditor({
   const [activeIdx, setActiveIdx] = useState(0);
 
   const lineCount = useMemo(() => Math.max(1, value.split("\n").length), [value]);
-  const highlighted = useMemo(() => highlightSql(value), [value]);
+  const highlighted = useMemo(
+    () => (isJson ? highlightJson(value) : highlightSql(value)),
+    [value, isJson]
+  );
 
   // Keep highlighter + line numbers scroll-locked with textarea
   const syncScroll = useCallback(() => {
@@ -184,9 +248,12 @@ export function SqlEditor({
   }, []);
 
   // Lazily describe referenced tables so column autocomplete populates automatically
-  const aliases = useMemo(() => parseTableAliases(value), [value]);
+  const aliases = useMemo(
+    () => (isJson ? new Map<string, string>() : parseTableAliases(value)),
+    [value, isJson]
+  );
   useEffect(() => {
-    if (!onRequestTableColumns) return;
+    if (isJson || !onRequestTableColumns) return;
     const known = new Set(tables.map((t) => t.name.toUpperCase()));
     const requested = new Set<string>();
     aliases.forEach((tbl) => {
@@ -195,10 +262,16 @@ export function SqlEditor({
         onRequestTableColumns(tbl);
       }
     });
-  }, [aliases, tables, columnsByTable, onRequestTableColumns]);
+  }, [isJson, aliases, tables, columnsByTable, onRequestTableColumns]);
 
   // Build ranked autocomplete suggestions
   const { suggestions, ctx } = useMemo(() => {
+    if (isJson) {
+      return {
+        suggestions: [] as Suggestion[],
+        ctx: { prefix: "", qualifier: null as string | null, start: caretPos, afterFromJoin: false },
+      };
+    }
     const c = getWordContext(value, caretPos);
     const p = c.prefix.toUpperCase();
     const list: Suggestion[] = [];
@@ -283,7 +356,7 @@ export function SqlEditor({
     }
 
     return { suggestions: list.slice(0, 18), ctx: c };
-  }, [value, caretPos, aliases, columnsByTable, tables]);
+  }, [isJson, value, caretPos, aliases, columnsByTable, tables]);
 
   useEffect(() => {
     setActiveIdx(0);
@@ -338,8 +411,8 @@ export function SqlEditor({
       return;
     }
 
-    // Ctrl+Space -> force autocomplete popup open
-    if (e.ctrlKey && e.code === "Space") {
+    // Ctrl+Space -> force autocomplete popup open (SQL mode only)
+    if (!isJson && e.ctrlKey && e.code === "Space") {
       e.preventDefault();
       setCaretPos(ta.selectionStart);
       setMenuOpen(true);
@@ -347,7 +420,7 @@ export function SqlEditor({
     }
 
     // Handle open autocomplete menu
-    if (menuOpen && suggestions.length > 0) {
+    if (!isJson && menuOpen && suggestions.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setActiveIdx((i) => (i + 1) % suggestions.length);
@@ -389,6 +462,10 @@ export function SqlEditor({
     const pos = e.target.selectionStart;
     onChange(next);
     setCaretPos(pos);
+    if (isJson) {
+      setMenuOpen(false);
+      return;
+    }
     const c = getWordContext(next, pos);
     if (c.qualifier !== null || c.prefix.length >= 2) {
       setMenuOpen(true);
@@ -440,14 +517,14 @@ export function SqlEditor({
 
         <textarea
           ref={taRef}
-          aria-label="Read-only SQL editor"
+          aria-label={isJson ? "Read-only MongoDB JSON query editor" : "Read-only SQL editor"}
           value={value}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onScroll={syncScroll}
           onClick={(e) => setCaretPos(e.currentTarget.selectionStart)}
           onBlur={() => window.setTimeout(() => setMenuOpen(false), 120)}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           spellCheck={false}
           autoCapitalize="off"
           autoComplete="off"
@@ -459,7 +536,7 @@ export function SqlEditor({
         />
 
         {/* IDE Autocomplete Popup */}
-        {menuOpen && suggestions.length > 0 && (
+        {!isJson && menuOpen && suggestions.length > 0 && (
           <div
             role="listbox"
             aria-label="SQL suggestions"

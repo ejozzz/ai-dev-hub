@@ -23,6 +23,9 @@ hiddenimports = []
 # ---- collect packages fully (modules + data + native binaries) ----
 for pkg in (
     "oracledb",
+    "pymongo",
+    "bson",
+    "dns",
     "cryptography",
     "mcp",
     "pydantic",

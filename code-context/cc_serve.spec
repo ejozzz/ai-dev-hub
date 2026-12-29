@@ -53,6 +53,14 @@ for pkg in (
     "tree_sitter_typescript",
     "tree_sitter_java",
     "tree_sitter_c_sharp",
+    "tree_sitter_go",
+    "tree_sitter_rust",
+    "tree_sitter_kotlin",
+    "tree_sitter_php",
+    "tree_sitter_ruby",
+    "tree_sitter_c",
+    "tree_sitter_cpp",
+    "tree_sitter_dart",
     "fastmcp",
 ):
     d, b, h = collect_all(pkg)

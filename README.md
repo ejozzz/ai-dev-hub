@@ -27,7 +27,7 @@ flowchart TD
         Log["mcp-log-reader\n(Fast Zip & Log Analyzer)"]
         RHEL["RHEL-MCP\n(Linux / SSH System Inspector)"]
         Win["winserver-connector\n(WinRM / Windows Server)"]
-        DB["db-connector\n(Read-only Schema & SQL Inspection)"]
+        DB["db-connector\n(Read-only Oracle & MongoDB Inspection)"]
     end
 
     Hub -.->|Supervises & Configures| Mem
@@ -50,9 +50,9 @@ flowchart TD
 ## What's Inside
 
 ### 1. `ai-dev-hub` — Desktop Management Cockpit
-A local desktop workbench (`v0.8.0`) built with **Tauri v2**, **React 18**, and **Tailwind CSS v4** (Graphite Workbench UI):
+A local desktop workbench (`v0.11.0`) built with **Tauri v2**, **React 18**, and **Tailwind CSS v4** (Graphite Workbench UI):
 * Supervises all 6 background MCP engines with inline Start / Stop / Restart controls and a `Ctrl+K` command palette.
-* Built-in workbenches: Hub Engine repo index & incremental refresh, Oracle **SQL IDE** (formatter, highlighting, autocomplete), MobaXterm-style **RHEL SSH** terminal & folder browser with Smart Guard, **Windows Server** manager with 1-click native **RDP** (`mstsc.exe`), human-readable **Memory** viewer, **Log Reader**, and **GitLab Release Audit**.
+* Built-in workbenches: Hub Engine repo index & incremental refresh, Oracle **SQL IDE** (formatter, highlighting, autocomplete) & MongoDB **Visual Filter/Search Bar + JSON editor**, MobaXterm-style **RHEL SSH** terminal & folder browser with Smart Guard, **Windows Server** manager with 1-click native **RDP** (`mstsc.exe`), human-readable **Memory** viewer, **Log Reader**, and **GitLab Release Audit**.
 * Generates copy-paste IDE MCP configuration snippets for Kiro, Claude Code, Qoder, and VS Code.
 * Double-click `ai-dev-hub/run-dev.bat` on Windows to launch in dev mode (automatically loads VS 2022 MSVC). See [`ai-dev-hub/README.md`](ai-dev-hub/README.md) for full details.
 
@@ -77,15 +77,15 @@ Secure Model Context Protocol server for managing Red Hat Enterprise Linux envir
 
 ### 5. `code-context` — Deep Codebase Intelligence Server
 Local code intelligence and semantic graph engine:
-* **Tree-Sitter AST Parsers**: Extracts symbols, functions, classes, and cross-file call edges.
+* **Tree-Sitter AST & Specialized Parsers**: Supports Python, JavaScript/TypeScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, C/C++, Dart, SQL, UI views/templates, and docs — extracts symbols, functions, classes, and cross-file call edges.
 * **Hybrid Search Engine**: Combines SQLite FTS5 lexical search with vector embeddings.
 * **Graph Analysis**: NetworkX-powered dependency tracing for callers, callees, and change impact prediction.
 
 ### 6. `db-connector` — Read-Only Database Introspection
-Gives AI agents safe, read-only introspection of target databases:
-* Schema discovery: tables, views, constraints, columns, and foreign key relationships.
-* Safe `SELECT` queries to justify source code behavior against actual data.
-* Enforces strict read-only execution boundaries to prevent accidental mutations.
+Gives AI agents safe, read-only introspection of target **Oracle** and **MongoDB** databases:
+* Encrypted connection profiles (Fernet-encrypted passwords and MongoDB URIs), with masked summaries.
+* Schema & collection discovery: Oracle tables/columns (`ALL_TABLES` / `ALL_TAB_COLUMNS`) and MongoDB databases/collections with inferred field sampling.
+* Guarded read-only execution: Oracle `SELECT`/`WITH` queries and MongoDB `find`/`aggregate`/`count`/`distinct` JSON descriptors (recursively blocking `$out`, `$merge`, `$where`, `$function`, `$accumulator`).
 
 ### 7. `winserver-connector` — Windows Server Automation
 Remote Windows host inspector and management server:

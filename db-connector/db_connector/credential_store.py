@@ -1,7 +1,7 @@
 """Credential and Connection Profile Store for the db-connector MCP Server.
 
-Stores Oracle connection configurations and credentials persistently on disk.
-The password field is encrypted using Fernet.
+Stores Oracle and MongoDB connection configurations and credentials persistently
+on disk. Password and connection URI fields are encrypted using Fernet.
 """
 
 import json
@@ -85,18 +85,34 @@ class CredentialStore:
     def save_connection(
         self,
         name: str,
-        host: str,
-        port: int = 1521,
+        host: str = "",
+        port: Optional[int] = None,
         service_name: str = "",
         username: str = "",
         password: Optional[str] = None,
         set_active: bool = False,
+        db_type: str = "oracle",
+        connection_uri: Optional[str] = None,
+        auth_source: Optional[str] = None,
+        tls: bool = False,
     ) -> ConnectionProfile:
-        """Save or update an Oracle connection profile."""
+        """Save or update an Oracle or MongoDB connection profile."""
         data = self._read_data()
+
+        normalized_type = (db_type or "oracle").strip().lower()
+        if normalized_type not in ("oracle", "mongodb"):
+            raise ValueError(
+                f"Unsupported db_type '{db_type}'. Expected 'oracle' or 'mongodb'."
+            )
 
         name = name.strip()
         existing = data.get(name, {})
+
+        resolved_port = (
+            int(port)
+            if port is not None
+            else (27017 if normalized_type == "mongodb" else 1521)
+        )
 
         # If set_active is true or this is the first connection, make it active
         is_active = set_active or len(data) == 0 or existing.get("is_active", False)
@@ -104,17 +120,39 @@ class CredentialStore:
             for k in data:
                 data[k]["is_active"] = False
 
-        # Encrypt sensitive field
-        enc_password = self._encrypt(password) if password is not None else existing.get("enc_password")
+        # Encrypt sensitive fields (preserve existing when None; clear when "")
+        if password is None:
+            enc_password = existing.get("enc_password")
+        elif password == "":
+            enc_password = None
+        else:
+            enc_password = self._encrypt(password)
+
+        if connection_uri is None:
+            enc_connection_uri = existing.get("enc_connection_uri")
+        elif connection_uri.strip() == "":
+            enc_connection_uri = None
+        else:
+            enc_connection_uri = self._encrypt(connection_uri.strip())
+
+        clean_auth_source = (
+            auth_source.strip() or None
+            if auth_source is not None
+            else existing.get("auth_source")
+        )
 
         now = datetime.now(timezone.utc).isoformat()
         profile_dict = {
             "name": name,
-            "host": host.strip(),
-            "port": int(port),
-            "service_name": service_name.strip(),
-            "username": username.strip(),
+            "db_type": normalized_type,
+            "host": (host or "").strip(),
+            "port": resolved_port,
+            "service_name": (service_name or "").strip(),
+            "username": (username or "").strip(),
             "enc_password": enc_password,
+            "enc_connection_uri": enc_connection_uri,
+            "auth_source": clean_auth_source,
+            "tls": bool(tls),
             "is_active": is_active,
             "created_at": existing.get("created_at", now),
             "updated_at": now,
@@ -127,11 +165,15 @@ class CredentialStore:
 
         return ConnectionProfile(
             name=name,
-            host=host.strip(),
-            port=int(port),
-            service_name=service_name.strip(),
-            username=username.strip(),
-            password=password if password is not None else self._decrypt(existing.get("enc_password")),
+            db_type=normalized_type,  # type: ignore[arg-type]
+            host=profile_dict["host"],
+            port=resolved_port,
+            service_name=profile_dict["service_name"],
+            username=profile_dict["username"],
+            password=self._decrypt(enc_password),
+            connection_uri=self._decrypt(enc_connection_uri),
+            auth_source=clean_auth_source,
+            tls=bool(tls),
             is_active=is_active,
             created_at=profile_dict["created_at"],
             updated_at=now,
@@ -139,8 +181,31 @@ class CredentialStore:
             last_tested_at=profile_dict["last_tested_at"],
         )
 
+    def _profile_from_dict(self, d: dict) -> ConnectionProfile:
+        db_type = str(d.get("db_type") or "oracle").strip().lower()
+        if db_type not in ("oracle", "mongodb"):
+            db_type = "oracle"
+        default_port = 27017 if db_type == "mongodb" else 1521
+        return ConnectionProfile(
+            name=d["name"],
+            db_type=db_type,  # type: ignore[arg-type]
+            host=d.get("host", ""),
+            port=int(d.get("port", default_port)),
+            service_name=d.get("service_name", ""),
+            username=d.get("username", ""),
+            password=self._decrypt(d.get("enc_password")),
+            connection_uri=self._decrypt(d.get("enc_connection_uri")),
+            auth_source=d.get("auth_source"),
+            tls=bool(d.get("tls", False)),
+            is_active=d.get("is_active", False),
+            created_at=d.get("created_at", ""),
+            updated_at=d.get("updated_at", ""),
+            last_tested_status=d.get("last_tested_status"),
+            last_tested_at=d.get("last_tested_at"),
+        )
+
     def get_connection(self, name: Optional[str] = None) -> Optional[ConnectionProfile]:
-        """Get a connection profile with decrypted password. If name is None, gets the active connection."""
+        """Get a connection profile with decrypted secrets. If name is None, gets the active connection."""
         data = self._read_data()
         if not data:
             return None
@@ -161,40 +226,12 @@ class CredentialStore:
         if not target_dict:
             return None
 
-        return ConnectionProfile(
-            name=target_dict["name"],
-            host=target_dict["host"],
-            port=target_dict.get("port", 1521),
-            service_name=target_dict.get("service_name", ""),
-            username=target_dict["username"],
-            password=self._decrypt(target_dict.get("enc_password")),
-            is_active=target_dict.get("is_active", False),
-            created_at=target_dict.get("created_at", ""),
-            updated_at=target_dict.get("updated_at", ""),
-            last_tested_status=target_dict.get("last_tested_status"),
-            last_tested_at=target_dict.get("last_tested_at"),
-        )
+        return self._profile_from_dict(target_dict)
 
     def list_connections(self) -> List[ConnectionProfile]:
         """List all connection profiles with decrypted data."""
         data = self._read_data()
-        profiles = []
-        for d in data.values():
-            profile = ConnectionProfile(
-                name=d["name"],
-                host=d["host"],
-                port=d.get("port", 1521),
-                service_name=d.get("service_name", ""),
-                username=d["username"],
-                password=self._decrypt(d.get("enc_password")),
-                is_active=d.get("is_active", False),
-                created_at=d.get("created_at", ""),
-                updated_at=d.get("updated_at", ""),
-                last_tested_status=d.get("last_tested_status"),
-                last_tested_at=d.get("last_tested_at"),
-            )
-            profiles.append(profile)
-        return profiles
+        return [self._profile_from_dict(d) for d in data.values()]
 
     def set_active_connection(self, name: str) -> bool:
         """Set a specific connection profile as the active one."""

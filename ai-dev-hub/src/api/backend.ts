@@ -672,6 +672,10 @@ export function dbTestConnection(args: {
   username?: string;
   password?: string;
   port?: number;
+  dbType?: "oracle" | "mongodb";
+  connectionUri?: string;
+  authSource?: string;
+  tls?: boolean;
 }): Promise<Record<string, unknown>> {
   return invokeUnwrapped("db_test_connection", {
     name: args.name ?? null,
@@ -680,6 +684,10 @@ export function dbTestConnection(args: {
     username: args.username ?? null,
     password: args.password ?? null,
     port: args.port ?? null,
+    dbType: args.dbType ?? null,
+    connectionUri: args.connectionUri ?? null,
+    authSource: args.authSource ?? null,
+    tls: args.tls ?? null,
   });
 }
 export function dbSaveConnection(args: {
@@ -691,6 +699,10 @@ export function dbSaveConnection(args: {
   port?: number;
   setActive?: boolean;
   testNow?: boolean;
+  dbType?: "oracle" | "mongodb";
+  connectionUri?: string;
+  authSource?: string;
+  tls?: boolean;
 }): Promise<Record<string, unknown>> {
   return invokeUnwrapped("db_save_connection", {
     name: args.name ?? null,
@@ -701,6 +713,10 @@ export function dbSaveConnection(args: {
     port: args.port ?? null,
     setActive: args.setActive ?? null,
     testNow: args.testNow ?? null,
+    dbType: args.dbType ?? null,
+    connectionUri: args.connectionUri ?? null,
+    authSource: args.authSource ?? null,
+    tls: args.tls ?? null,
   });
 }
 export function dbRunQuery(sql: string, name?: string, limit?: number): Promise<QueryResult> {

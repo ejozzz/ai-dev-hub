@@ -12,6 +12,11 @@ sync, updates this file, commits, and tags the release.
 
 
 
+
+## [0.11.0] - 2026-12-29
+
+Added read-only MongoDB support to db-connector (encrypted URI/host connections, find/aggregate/count/distinct guard, schema sampling), added MongoDB Visual Filter & Search Bar + JSON editor mode to AI Dev Hub Database workbench, and added Go, Rust, Kotlin, PHP, Ruby, C/C++, Dart, and SQL parsers to code-context.
+
 ## [0.10.0] - 2026-12-29
 
 Added client-side ghost-text autocomplete in RHEL terminal (seeded from remote ~/.bash_history, compgen -c, local history, and live Remote Files entries; Tab/Right/End accept with vim/sudo safety guards), native remote file viewer/editor modal (rhel_read_file/rhel_write_file preserving perms/SELinux, read-only tail for >2 MiB logs, right-click menu), frameless custom titlebar with WindowControls, and FIFO PTY write serialization with stale browseDir and continuation-prompt ('>') guards.

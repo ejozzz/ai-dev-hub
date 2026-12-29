@@ -29,8 +29,13 @@ Each repo gets its own DB at `<repo_root>/.code-context/index.db`.
 
 ## Languages
 
-Python (`.py`), JavaScript/TypeScript (`.js/.jsx/.ts/.tsx/...`), Java (`.java`),
-and C# (`.cs`). Configure the active set via `languages` in `config.yaml`.
+Python (`.py`, `.pyi`), JavaScript/TypeScript (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`,
+`.tsx`, `.mts`, `.cts`), Java (`.java`), C# (`.cs`), Go (`.go`), Rust (`.rs`),
+Kotlin (`.kt`, `.kts`), PHP (`.php`), Ruby (`.rb`, `.rake`, `.gemspec`), C/C++
+(`.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx`), Dart (`.dart`), SQL
+(`.sql`), UI views/templates (`.cshtml`, `.razor`, `.vue`, `.html`, `.htm`), and
+docs (`.md`, `.markdown`, `.txt`). Configure the active set via `languages` in
+`config.yaml`.
 
 ## Indexing performance
 

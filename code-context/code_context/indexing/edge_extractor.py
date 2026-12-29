@@ -74,13 +74,13 @@ class SymbolIndex:
             self.parent_of[sid] = r["parent_id"]
             self.local.setdefault((fid, name), sid)
             self.by_name.setdefault(name, []).append(sid)
-            if kind == "class":
+            if kind in ("class", "struct"):
                 self.classes_by_name.setdefault(name, []).append(sid)
-            if kind in ("class", "interface", "enum"):
+            if kind in ("class", "struct", "interface", "trait", "enum", "module"):
                 self.types_by_name.setdefault(name, []).append(sid)
         # second pass: build class -> methods once all symbols are known.
-        # kinds that can own methods: class, interface, enum (record handled as class)
-        _owner_kinds = ("class", "interface", "enum")
+        # kinds that can own methods: class, struct, interface, trait, enum, module
+        _owner_kinds = ("class", "struct", "interface", "trait", "enum", "module")
         for r in rows:
             pid = r["parent_id"]
             if pid is not None and pid in self.sym_meta and self.sym_meta[pid][2] in _owner_kinds:
@@ -440,16 +440,20 @@ def _resolve_type_symbol(index: SymbolIndex, file_id: int,
 
 
 def _lang_family(lang: str | None) -> str | None:
-    """Collapse JS/TS into one 'web' family; keep java/csharp/python distinct.
+    """Collapse closely related languages into shared families for resolution.
 
-    The walker stores 'javascript'/'typescript' for the JS/TS family; treating them as
-    one lets js<->ts<->jsx resolution work, while keeping a hard boundary against
-    java/csharp/python so cross-language name collisions (a Java call vs a JS function
-    of the same name) never resolve across. 'view' is left as-is and handled by
-    _langs_compatible (a Razor/Vue view may call into C# code-behind OR JS).
+    - javascript/typescript -> 'web'
+    - c/cpp                 -> 'c_family' (lets .cpp resolve across .h/.hpp headers)
+    - java/kotlin           -> 'jvm'      (lets mixed Java/Kotlin repos resolve)
+    All other languages stay distinct so cross-language name collisions don't leak.
+    'view' is left as-is and handled by _langs_compatible.
     """
     if lang in ("javascript", "typescript"):
         return "web"
+    if lang in ("c", "cpp"):
+        return "c_family"
+    if lang in ("java", "kotlin"):
+        return "jvm"
     return lang
 
 

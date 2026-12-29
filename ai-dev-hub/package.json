@@ -1,7 +1,7 @@
 {
   "name": "ai-dev-hub",
   "private": true,
-  "version": "0.10.0",
+  "version": "0.11.0",
   "type": "module",
   "description": "Local desktop hub for managing the code-context MCP engine, repo indexes, and IDE config.",
   "scripts": {

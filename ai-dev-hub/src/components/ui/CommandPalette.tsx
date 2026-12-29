@@ -66,7 +66,7 @@ export function CommandPalette({
       { id: "nav-engine", group: "Navigate", label: "Hub Engine", hint: "Repos & index", icon: <Cpu size={14} />, run: () => onNavigate("engine") },
       { id: "nav-gitlab", group: "Navigate", label: "GitLab", hint: "MRs, compare, audit", icon: <GitBranch size={14} />, run: () => onNavigate("gitlab") },
       { id: "nav-rhel", group: "Navigate", label: "RHEL Server", hint: "SSH console", icon: <Server size={14} />, run: () => onNavigate("rhel") },
-      { id: "nav-db", group: "Navigate", label: "Database", hint: "Oracle workbench", icon: <Database size={14} />, run: () => onNavigate("db") },
+      { id: "nav-db", group: "Navigate", label: "Database", hint: "Oracle & MongoDB workbench", icon: <Database size={14} />, run: () => onNavigate("db") },
       { id: "nav-win", group: "Navigate", label: "Windows Server", hint: "WinRM / IIS", icon: <Monitor size={14} />, run: () => onNavigate("win") },
       { id: "nav-memory", group: "Navigate", label: "Memory Engine", hint: "Recall & style", icon: <Brain size={14} />, run: () => onNavigate("memory") },
       { id: "nav-logs", group: "Navigate", label: "Log Reader", hint: "Incident archives", icon: <FileSearch size={14} />, run: () => onNavigate("logreader") },

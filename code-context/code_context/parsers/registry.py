@@ -44,6 +44,54 @@ def _doc_parser() -> LanguageParser:
     return DocParser()
 
 
+@lru_cache(maxsize=None)
+def _go_parser() -> LanguageParser:
+    from .go_parser import GoParser
+    return GoParser()
+
+
+@lru_cache(maxsize=None)
+def _rust_parser() -> LanguageParser:
+    from .rust_parser import RustParser
+    return RustParser()
+
+
+@lru_cache(maxsize=None)
+def _kotlin_parser() -> LanguageParser:
+    from .kotlin_parser import KotlinParser
+    return KotlinParser()
+
+
+@lru_cache(maxsize=None)
+def _php_parser() -> LanguageParser:
+    from .php_parser import PhpParser
+    return PhpParser()
+
+
+@lru_cache(maxsize=None)
+def _ruby_parser() -> LanguageParser:
+    from .ruby_parser import RubyParser
+    return RubyParser()
+
+
+@lru_cache(maxsize=None)
+def _c_cpp_parser() -> LanguageParser:
+    from .c_cpp_parser import CCppParser
+    return CCppParser()
+
+
+@lru_cache(maxsize=None)
+def _dart_parser() -> LanguageParser:
+    from .dart_parser import DartParser
+    return DartParser()
+
+
+@lru_cache(maxsize=None)
+def _sql_parser() -> LanguageParser:
+    from .sql_parser import SqlParser
+    return SqlParser()
+
+
 _EXT_TO_LANG = {
     ".py": "python",
     ".pyi": "python",
@@ -57,6 +105,24 @@ _EXT_TO_LANG = {
     ".cts": "typescript",
     ".java": "java",
     ".cs": "csharp",
+    ".go": "go",
+    ".rs": "rust",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".php": "php",
+    ".rb": "ruby",
+    ".rake": "ruby",
+    ".gemspec": "ruby",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".hh": "cpp",
+    ".hxx": "cpp",
+    ".dart": "dart",
+    ".sql": "sql",
     # F3 view/template indexer (regex-based, no tree-sitter grammar needed)
     ".cshtml": "view",
     ".razor": "view",
@@ -86,6 +152,22 @@ def parser_for_path(path: str | Path) -> LanguageParser | None:
         return _java_parser()
     if lang == "csharp":
         return _csharp_parser()
+    if lang == "go":
+        return _go_parser()
+    if lang == "rust":
+        return _rust_parser()
+    if lang == "kotlin":
+        return _kotlin_parser()
+    if lang == "php":
+        return _php_parser()
+    if lang == "ruby":
+        return _ruby_parser()
+    if lang in ("c", "cpp"):
+        return _c_cpp_parser()
+    if lang == "dart":
+        return _dart_parser()
+    if lang == "sql":
+        return _sql_parser()
     if lang == "view":
         return _view_parser()
     if lang == "doc":

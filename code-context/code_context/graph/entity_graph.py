@@ -65,10 +65,16 @@ def _determine_category(kind: str, file_path: str, lang: str) -> str:
     lower_path = file_path.lower()
     if lang == "doc" or kind == "section" or lower_path.endswith((".md", ".txt", ".docx.md", ".pdf.md")):
         return "doc"
+    if (
+        lang == "sql"
+        or kind in ("table", "column", "schema", "procedure", "trigger", "index")
+        or "db/" in lower_path
+        or "ddl" in lower_path
+        or "migration" in lower_path
+    ):
+        return "database"
     if kind in ("ui_element", "form", "button", "view") or lower_path.endswith((".cshtml", ".jsx", ".tsx", ".vue", ".html")):
         return "ui"
-    if kind in ("table", "column", "schema") or "db/" in lower_path or "ddl" in lower_path or "migration" in lower_path:
-        return "database"
     return "code"
 
 

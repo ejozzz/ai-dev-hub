@@ -73,19 +73,43 @@ async def _list_frozen_tools() -> set:
 
 
 def _check_query_guard() -> None:
-    """Assert the in-code guard accepts a select and rejects a write."""
-    from db_connector.query_guard import assert_read_only, QueryGuardError
+    """Assert the in-code guards accept reads and reject writes for Oracle & MongoDB."""
+    import json
+    from db_connector.query_guard import (
+        assert_read_only,
+        parse_and_validate_mongo_query,
+        QueryGuardError,
+    )
 
-    # select must pass (returns None, raises nothing)
+    # Oracle select must pass (returns None, raises nothing)
     assert_read_only("SELECT 1 FROM dual")
 
-    # write must be rejected
+    # Oracle write must be rejected
     try:
         assert_read_only("DROP TABLE x")
     except QueryGuardError:
         pass
     else:
         raise AssertionError("query guard did NOT reject 'DROP TABLE x'")
+
+    # MongoDB find must pass
+    parsed = parse_and_validate_mongo_query(
+        json.dumps({"collection": "orders", "operation": "find", "filter": {"status": "OPEN"}})
+    )
+    assert parsed["operation"] == "find" and parsed["collection"] == "orders"
+
+    # MongoDB unsafe operations/operators must be rejected
+    for bad in (
+        {"collection": "orders", "operation": "delete", "filter": {}},
+        {"collection": "orders", "operation": "aggregate", "pipeline": [{"$out": "evil"}]},
+        {"collection": "orders", "operation": "find", "filter": {"$where": "1 == 1"}},
+    ):
+        try:
+            parse_and_validate_mongo_query(json.dumps(bad))
+        except QueryGuardError:
+            pass
+        else:
+            raise AssertionError(f"MongoDB guard did NOT reject {bad!r}")
 
 
 def main() -> int:

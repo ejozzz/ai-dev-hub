@@ -52,7 +52,9 @@ class EvalConfig(BaseModel):
 class Config(BaseModel):
     repo_roots: list[str] = Field(default_factory=lambda: ["."])
     languages: list[str] = Field(default_factory=lambda: [
-        "python", "javascript", "typescript", "java", "csharp", "view", "doc"])
+        "python", "javascript", "typescript", "java", "csharp",
+        "go", "rust", "kotlin", "php", "ruby", "c", "cpp", "dart", "sql",
+        "view", "doc"])
     ignore: list[str] = Field(default_factory=list)
     embedder: EmbedderConfig = Field(default_factory=EmbedderConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)

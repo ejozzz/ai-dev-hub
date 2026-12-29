@@ -41,7 +41,7 @@ const ENGINE_META: {
 }[] = [
   { key: "engine", label: "Hub Engine", desc: "Code-context & repo index", icon: <Cpu size={14} /> },
   { key: "rhel", label: "RHEL Server", desc: "Remote Linux over SSH", icon: <Server size={14} /> },
-  { key: "db", label: "Database", desc: "Read-only Oracle queries", icon: <Database size={14} /> },
+  { key: "db", label: "Database", desc: "Read-only Oracle & MongoDB queries", icon: <Database size={14} /> },
   { key: "win", label: "Windows Server", desc: "WinRM / IIS / services", icon: <Monitor size={14} /> },
   { key: "memory", label: "Memory Engine", desc: "Style & mistake recall", icon: <Brain size={14} /> },
   { key: "logreader", label: "Log Reader", desc: "Multi-zip incident triage", icon: <FileSearch size={14} /> },

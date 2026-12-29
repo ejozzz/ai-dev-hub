@@ -103,3 +103,89 @@ def test_remove_active_promotes_another(temp_store):
     assert len(remaining) == 1
     # c2 should automatically become active since c1 was active
     assert temp_store.get_connection().name == "c2"
+
+
+def test_save_and_retrieve_mongodb_host_port(temp_store):
+    profile = temp_store.save_connection(
+        name="mongo-dev",
+        db_type="mongodb",
+        host="127.0.0.1",
+        service_name="app_db",
+        username="reader",
+        auth_source="admin",
+        tls=True,
+        set_active=True,
+    )
+
+    assert profile.db_type == "mongodb"
+    assert profile.port == 27017
+    assert profile.host == "127.0.0.1"
+    assert profile.service_name == "app_db"
+    assert profile.auth_source == "admin"
+    assert profile.tls is True
+    assert profile.password is None
+
+    loaded = temp_store.get_connection("mongo-dev")
+    assert loaded is not None
+    assert loaded.db_type == "mongodb"
+    assert loaded.port == 27017
+    assert loaded.auth_source == "admin"
+    assert loaded.tls is True
+
+
+def test_mongodb_uri_encrypted_and_masked(temp_store):
+    secret_uri = "mongodb+srv://ro_user:SuperSecretPass!@cluster0.example.mongodb.net/orders_db"
+    profile = temp_store.save_connection(
+        name="mongo-atlas",
+        db_type="mongodb",
+        connection_uri=secret_uri,
+        set_active=True,
+    )
+
+    raw_text = temp_store.connections_file.read_text(encoding="utf-8")
+    assert "SuperSecretPass!" not in raw_text
+    assert secret_uri not in raw_text
+    assert "enc_connection_uri" in raw_text
+
+    loaded = temp_store.get_connection("mongo-atlas")
+    assert loaded is not None
+    assert loaded.connection_uri == secret_uri
+
+    safe = loaded.to_safe_dict()
+    assert safe["db_type"] == "mongodb"
+    assert safe["has_connection_uri"] is True
+    assert "connection_uri" not in safe
+    assert "password" not in safe
+    assert "SuperSecretPass!" not in (safe["masked_uri"] or "")
+    assert safe["masked_uri"] == "mongodb+srv://***@cluster0.example.mongodb.net/orders_db"
+
+
+def test_legacy_oracle_profile_defaults(temp_store):
+    import json
+
+    legacy = {
+        "legacy-ora": {
+            "name": "legacy-ora",
+            "host": "10.0.0.9",
+            "service_name": "ORCL",
+            "username": "scott",
+            "enc_password": None,
+            "is_active": True,
+        }
+    }
+    temp_store.connections_file.write_text(json.dumps(legacy), encoding="utf-8")
+
+    conn = temp_store.get_connection("legacy-ora")
+    assert conn is not None
+    assert conn.db_type == "oracle"
+    assert conn.port == 1521
+
+    all_conns = temp_store.list_connections()
+    assert len(all_conns) == 1
+    assert all_conns[0].db_type == "oracle"
+    assert all_conns[0].port == 1521
+
+
+def test_reject_invalid_db_type(temp_store):
+    with pytest.raises(ValueError):
+        temp_store.save_connection(name="bad", db_type="mysql", host="127.0.0.1")

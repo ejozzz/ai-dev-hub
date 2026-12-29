@@ -1,27 +1,38 @@
 # db-connector MCP Server
 
-A Model Context Protocol (MCP) server that gives an AI agent **read-only** access to an
-**Oracle** database. The intent is to let the agent justify source code against the actual
-table data: it can inspect schemas, describe tables, and run `SELECT` queries, but it can
-**never** insert, update, delete, or change anything.
+A Model Context Protocol (MCP) server that gives an AI agent **read-only** access to
+**Oracle** and **MongoDB** databases. The intent is to let the agent justify source code
+against the actual table/collection data: it can inspect schemas, describe tables or
+collections, and run read-only queries, but it can **never** insert, update, delete, or
+change anything.
 
 ---
 
 ## Three Read-Only Layers
 
-Read-only safety is enforced in depth. All three layers must be in place for production use:
+Read-only safety is enforced in depth. All three layers should be in place for production use:
 
+### Oracle
 1. **Least-privilege database user.** Connect with an Oracle account that only has
-   `CREATE SESSION` plus `SELECT` grants. Even if everything else failed, the account
-   simply cannot write. See the SQL below.
+   `CREATE SESSION` plus `SELECT` grants.
 2. **Read-only transaction.** Every connection issues `SET TRANSACTION READ ONLY`
-   immediately after connecting, so the Oracle session itself refuses writes.
-3. **In-code query guard.** Before any SQL is sent, `query_guard.assert_read_only()`
-   strips comments, rejects multi-statement batches, requires the statement to start with
-   `SELECT` or `WITH`, and rejects any forbidden keyword (INSERT, UPDATE, DELETE, MERGE,
-   DROP, ALTER, CREATE, TRUNCATE, GRANT, REVOKE, CALL, EXECUTE, EXEC, BEGIN, DECLARE,
-   COMMIT, ROLLBACK, SAVEPOINT, LOCK, FLASHBACK, PURGE, COMMENT, RENAME, ANALYZE, AUDIT,
-   INTO). Results are also row-capped (default 100, max 1000).
+   immediately after connecting.
+3. **In-code query guard.** `query_guard.assert_read_only()` strips comments, rejects
+   multi-statement batches, requires `SELECT` or `WITH`, and rejects forbidden keywords.
+   Results are row-capped (default 100, max 1000).
+
+### MongoDB
+1. **Least-privilege database user.** Connect with a user granted only `read` (on
+   specific databases) or `readAnyDatabase`.
+2. **Read-only driver API.** Only PyMongo read methods (`find`, `aggregate`,
+   `count_documents`, `distinct`, `list_database_names`, `list_collection_names`) are
+   ever called — no write, DDL, or arbitrary `command()` execution is exposed.
+3. **In-code JSON query guard.** `query_guard.parse_and_validate_mongo_query()` parses
+   Extended JSON, allows only `find`, `aggregate`, `count`, and `distinct`, and
+   recursively rejects `$out`, `$merge`, `$where`, `$function`, and `$accumulator`
+   anywhere in filters, projections, or pipelines (including nested `$lookup`,
+   `$unionWith`, and `$facet` stages). Results are capped (default 100, max 1000) with
+   a server-side `maxTimeMS` limit.
 
 ---
 
@@ -50,19 +61,54 @@ query somehow slipped past the other layers.
 
 ---
 
+## Least-Privilege MongoDB User
+
+```javascript
+use app_db
+db.createUser({
+  user: "dbreader",
+  pwd: "ChangeMeStrongPassword",
+  roles: [{ role: "read", db: "app_db" }]
+})
+```
+
+For cross-database read-only inspection, grant `readAnyDatabase` in `admin` instead.
+
+---
+
 ## Available MCP Tools
 
 | Tool | Purpose |
 |------|---------|
-| `db_save_connection` | Save/update a named connection (encrypted) and optionally auto-test |
-| `db_list_connections` | List all saved connections (passwords masked) |
+| `db_save_connection` | Save/update a named Oracle or MongoDB connection (encrypted) and optionally auto-test |
+| `db_list_connections` | List all saved connections (passwords & URIs masked) |
 | `db_set_active_connection` | Switch the active connection by name |
 | `db_remove_connection` | Remove a saved connection and close its session |
-| `db_test_connection` | Test a saved or ad-hoc connection (version + latency) |
-| `db_run_query` | Run a single read-only SELECT/WITH query (row-capped) |
-| `db_list_tables` | List tables via `ALL_TABLES` (optional owner filter) |
-| `db_describe_table` | Describe columns via `ALL_TAB_COLUMNS` |
-| `db_list_schemas` | List schemas via `ALL_USERS` |
+| `db_test_connection` | Test a saved or ad-hoc Oracle/MongoDB connection (version + latency) |
+| `db_run_query` | Run a read-only Oracle SELECT/WITH query or MongoDB JSON query descriptor (capped) |
+| `db_list_tables` | List Oracle tables (`ALL_TABLES`) or MongoDB collections |
+| `db_describe_table` | Describe Oracle columns (`ALL_TAB_COLUMNS`) or infer MongoDB collection fields |
+| `db_list_schemas` | List Oracle schemas (`ALL_USERS`) or MongoDB databases |
+
+### MongoDB Query Examples (`db_run_query`)
+
+Pass a JSON query descriptor as `sql` (supports MongoDB Extended JSON like `$oid` and `$date`):
+
+```json
+{"collection": "orders", "operation": "find", "filter": {"status": "OPEN"}, "projection": {"_id": 1, "total": 1}, "sort": {"created_at": -1}, "limit": 20}
+```
+
+```json
+{"collection": "orders", "operation": "aggregate", "pipeline": [{"$match": {"status": "OPEN"}}, {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}}]}
+```
+
+```json
+{"collection": "orders", "operation": "count", "filter": {"status": "OPEN"}}
+```
+
+```json
+{"collection": "orders", "operation": "distinct", "field": "status"}
+```
 
 ---
 

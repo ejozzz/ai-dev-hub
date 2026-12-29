@@ -1118,6 +1118,10 @@ pub async fn db_test_connection(
     username: Option<String>,
     password: Option<String>,
     port: Option<u64>,
+    db_type: Option<String>,
+    connection_uri: Option<String>,
+    auth_source: Option<String>,
+    tls: Option<bool>,
 ) -> Result<Value, String> {
     let sup = require_db_engine(&state).await?;
     let mut args = serde_json::Map::new();
@@ -1139,6 +1143,18 @@ pub async fn db_test_connection(
     if let Some(v) = port {
         args.insert("port".into(), json!(v));
     }
+    if let Some(v) = db_type {
+        args.insert("db_type".into(), json!(v));
+    }
+    if let Some(v) = connection_uri {
+        args.insert("connection_uri".into(), json!(v));
+    }
+    if let Some(v) = auth_source {
+        args.insert("auth_source".into(), json!(v));
+    }
+    if let Some(v) = tls {
+        args.insert("tls".into(), json!(v));
+    }
     sup.call_tool("db_test_connection", Value::Object(args)).await
 }
 
@@ -1154,6 +1170,10 @@ pub async fn db_save_connection(
     port: Option<u64>,
     set_active: Option<bool>,
     test_now: Option<bool>,
+    db_type: Option<String>,
+    connection_uri: Option<String>,
+    auth_source: Option<String>,
+    tls: Option<bool>,
 ) -> Result<Value, String> {
     let sup = require_db_engine(&state).await?;
     let mut args = serde_json::Map::new();
@@ -1180,6 +1200,18 @@ pub async fn db_save_connection(
     }
     if let Some(v) = test_now {
         args.insert("test_now".into(), json!(v));
+    }
+    if let Some(v) = db_type {
+        args.insert("db_type".into(), json!(v));
+    }
+    if let Some(v) = connection_uri {
+        args.insert("connection_uri".into(), json!(v));
+    }
+    if let Some(v) = auth_source {
+        args.insert("auth_source".into(), json!(v));
+    }
+    if let Some(v) = tls {
+        args.insert("tls".into(), json!(v));
     }
     sup.call_tool("db_save_connection", Value::Object(args)).await
 }

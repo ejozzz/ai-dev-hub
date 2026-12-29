@@ -71,7 +71,7 @@ export function ConfigGenerator() {
   const options: [string, boolean, (v: boolean) => void, string][] = [
     ["Code-context", includeCodeContext, setIncludeCodeContext, "Indexed repositories"],
     ["RHEL Server", includeRhel, setIncludeRhel, "Remote SSH"],
-    ["DB Connector", includeDb, setIncludeDb, "Read-only Oracle"],
+    ["DB Connector", includeDb, setIncludeDb, "Read-only Oracle & MongoDB"],
     ["Windows Server", includeWin, setIncludeWin, "Remote WinRM"],
     ["Memory Engine", includeMemory, setIncludeMemory, "Recall & style"],
     ["Log Reader", includeLogreader, setIncludeLogreader, "Incident triage"],

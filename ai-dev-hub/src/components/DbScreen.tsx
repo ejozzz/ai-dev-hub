@@ -14,7 +14,13 @@ import {
   Wand2,
   Search,
 } from "lucide-react";
-import { SqlEditor, formatOracleSql, type SqlColumnRef } from "./SqlEditor";
+import { SqlEditor, formatJsonQuery, formatOracleSql, type SqlColumnRef } from "./SqlEditor";
+import {
+  MongoVisualBuilder,
+  buildMongoQueryFromVisual,
+  createInitialMongoVisualState,
+  type MongoVisualState,
+} from "./MongoVisualBuilder";
 import {
   EngineStatus,
   QueryResult,
@@ -45,12 +51,27 @@ import { Modal, useOverlay } from "./ui/Overlay";
 
 interface ConnRow {
   name: string;
+  db_type?: "oracle" | "mongodb";
   host?: string;
   port?: number;
   service_name?: string;
   username?: string;
+  masked_uri?: string;
   active?: boolean;
   [key: string]: unknown;
+}
+
+const DEFAULT_ORACLE_QUERY = "SELECT * FROM ";
+const DEFAULT_MONGO_QUERY = JSON.stringify(
+  { collection: "", operation: "find", filter: {}, limit: 100 },
+  null,
+  2
+);
+
+function formatCellValue(v: unknown): string {
+  if (v == null) return "";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
 }
 
 function toConnRows(result: Record<string, unknown>): ConnRow[] {
@@ -60,13 +81,16 @@ function toConnRows(result: Record<string, unknown>): ConnRow[] {
   return raw.map((item, i) => {
     const obj = (item ?? {}) as Record<string, unknown>;
     const name = String(obj.name ?? `conn-${i}`);
+    const dbType = String(obj.db_type ?? "oracle").toLowerCase() === "mongodb" ? "mongodb" : "oracle";
     return {
       ...obj,
       name,
+      db_type: dbType,
       host: obj.host != null ? String(obj.host) : undefined,
       port: typeof obj.port === "number" ? obj.port : undefined,
       service_name: obj.service_name != null ? String(obj.service_name) : undefined,
       username: obj.username != null ? String(obj.username) : undefined,
+      masked_uri: obj.masked_uri != null ? String(obj.masked_uri) : undefined,
       active: activeName != null ? name === activeName : Boolean(obj.is_active ?? obj.active),
     };
   });
@@ -88,8 +112,9 @@ function extractSchemas(res: QueryResult): string[] {
 function extractTables(res: QueryResult): TableEntry[] {
   if (!res || res.success === false) return [];
   const cols = (res.columns ?? []).map((c) => c.toUpperCase());
-  const ownerIdx = cols.indexOf("OWNER");
-  const nameIdx = cols.indexOf("TABLE_NAME");
+  const ownerIdx = cols.indexOf("OWNER") >= 0 ? cols.indexOf("OWNER") : cols.indexOf("DATABASE");
+  const nameIdx =
+    cols.indexOf("TABLE_NAME") >= 0 ? cols.indexOf("TABLE_NAME") : cols.indexOf("COLLECTION");
   const rows = res.rows ?? [];
   return rows
     .map((r) => {
@@ -144,12 +169,22 @@ export function DbScreen({
   const [explorerLoading, setExplorerLoading] = useState(false);
 
   // Query state
-  const [sql, setSql] = useState("SELECT * FROM ");
+  const [sql, setSql] = useState(DEFAULT_ORACLE_QUERY);
+  const [mongoMode, setMongoMode] = useState<"visual" | "json">("visual");
+  const [mongoVisual, setMongoVisual] = useState<MongoVisualState>(() =>
+    createInitialMongoVisualState()
+  );
   const [limit, setLimit] = useState<number>(100);
   const [result, setResult] = useState<QueryResult | null>(null);
   const [resultTitle, setResultTitle] = useState<string>("");
   const [runningQuery, setRunningQuery] = useState(false);
   const [copiedMode, setCopiedMode] = useState<"csv" | "json" | null>(null);
+
+  const activeConn = connections.find((c) => c.name === selectedConn);
+  const isMongo = activeConn?.db_type === "mongodb";
+  const mongoActiveFields = mongoVisual.collection
+    ? columnsByTable[mongoVisual.collection.toUpperCase()] ?? []
+    : [];
 
   const loadConnections = useCallback(async () => {
     if (!running) return;
@@ -190,15 +225,40 @@ export function DbScreen({
     [running]
   );
 
-  // Default schema filter to the selected connection's uppercase username (e.g. APP_SCHEMA)
-  // only when the selected connection changes, so manual schema choices stick.
+  // Default filter when selected connection changes (Oracle -> UPPER username, MongoDB -> default database).
+  // Also swap query editor template when switching engine types.
   const prevConnRef = useRef<string>("");
+  const prevDbTypeRef = useRef<"oracle" | "mongodb" | null>(null);
   useEffect(() => {
     if (!selectedConn || prevConnRef.current === selectedConn) return;
-    prevConnRef.current = selectedConn;
     const conn = connections.find((c) => c.name === selectedConn);
-    setOwnerFilter(conn?.username ? conn.username.toUpperCase() : "");
+    if (!conn) return;
+    prevConnRef.current = selectedConn;
+    const nextType: "oracle" | "mongodb" = conn.db_type === "mongodb" ? "mongodb" : "oracle";
+    setOwnerFilter(
+      nextType === "mongodb"
+        ? conn.service_name ?? ""
+        : conn.username
+        ? conn.username.toUpperCase()
+        : ""
+    );
+    if (prevDbTypeRef.current !== nextType) {
+      setSql((cur) => {
+        const trimmed = cur.trim();
+        if (
+          !trimmed ||
+          trimmed === DEFAULT_ORACLE_QUERY.trim() ||
+          trimmed === DEFAULT_MONGO_QUERY.trim() ||
+          prevDbTypeRef.current !== null
+        ) {
+          return nextType === "mongodb" ? DEFAULT_MONGO_QUERY : DEFAULT_ORACLE_QUERY;
+        }
+        return cur;
+      });
+      prevDbTypeRef.current = nextType;
+    }
     setColumnsByTable({});
+    setMongoVisual(createInitialMongoVisualState());
     fetchingColsRef.current.clear();
   }, [selectedConn, connections]);
 
@@ -213,7 +273,11 @@ export function DbScreen({
   async function runSql(overrideSql?: string) {
     const q = (overrideSql ?? sql).trim();
     if (!q) {
-      toast.warning("Enter a SELECT or WITH query.");
+      toast.warning(
+        isMongo
+          ? "Enter a MongoDB JSON query (find, aggregate, count, or distinct)."
+          : "Enter a SELECT or WITH query."
+      );
       return;
     }
     setRunningQuery(true);
@@ -233,6 +297,9 @@ export function DbScreen({
 
   async function inspectTable(t: TableEntry) {
     const targetOwner = t.owner || ownerFilter.trim() || undefined;
+    if (isMongo) {
+      setMongoVisual((prev) => ({ ...prev, collection: t.name }));
+    }
     setRunningQuery(true);
     setResult(null);
     setResultTitle(`Schema · ${targetOwner ? `${targetOwner}.${t.name}` : t.name}`);
@@ -250,7 +317,8 @@ export function DbScreen({
   function cacheColumnsFromDescribe(tableName: string, res: QueryResult) {
     if (!res || res.success === false || !res.columns || !res.rows) return;
     const cols = res.columns.map((c) => c.toUpperCase());
-    const nameIdx = cols.indexOf("COLUMN_NAME");
+    const nameIdx =
+      cols.indexOf("COLUMN_NAME") >= 0 ? cols.indexOf("COLUMN_NAME") : cols.indexOf("FIELD_NAME");
     const typeIdx = cols.indexOf("DATA_TYPE");
     if (nameIdx < 0) return;
     const parsed: SqlColumnRef[] = res.rows
@@ -280,11 +348,42 @@ export function DbScreen({
     [running, selectedConn, tables, ownerFilter]
   );
 
+  // Auto-select first MongoDB collection and load its inferred fields for the visual builder
+  useEffect(() => {
+    if (!isMongo || tables.length === 0) return;
+    const exists =
+      mongoVisual.collection &&
+      tables.some((t) => t.name === mongoVisual.collection);
+    const target = exists ? mongoVisual.collection : tables[0].name;
+    if (!exists) {
+      setMongoVisual((prev) => ({ ...prev, collection: target }));
+    }
+    if (!columnsByTable[target.toUpperCase()]) {
+      requestTableColumns(target);
+    }
+  }, [isMongo, tables, mongoVisual.collection, columnsByTable, requestTableColumns]);
+
+  function runVisualMongo(overrideState?: MongoVisualState) {
+    const st = overrideState ?? mongoVisual;
+    const fields = st.collection ? columnsByTable[st.collection.toUpperCase()] ?? [] : [];
+    const built = buildMongoQueryFromVisual(st, {
+      database: ownerFilter.trim() || undefined,
+      limit,
+      fields,
+    });
+    if (built.error) {
+      toast.warning(built.error);
+      return;
+    }
+    setSql(built.json);
+    runSql(built.json);
+  }
+
   function handleFormatSql() {
     if (!sql.trim()) return;
     try {
-      setSql(formatOracleSql(sql));
-      toast.success("Formatted SQL");
+      setSql(isMongo ? formatJsonQuery(sql) : formatOracleSql(sql));
+      toast.success(isMongo ? "Formatted JSON" : "Formatted SQL");
     } catch (e) {
       toast.error(`Format error: ${String(e)}`);
     }
@@ -292,6 +391,22 @@ export function DbScreen({
 
   function previewTable(t: TableEntry) {
     const targetOwner = t.owner || ownerFilter.trim();
+    if (isMongo) {
+      const nextVisual = createInitialMongoVisualState(t.name);
+      setMongoVisual(nextVisual);
+      requestTableColumns(t.name);
+      const payload: Record<string, unknown> = {
+        collection: t.name,
+        operation: "find",
+        filter: {},
+        limit,
+      };
+      if (targetOwner) payload.database = targetOwner;
+      const q = JSON.stringify(payload, null, 2);
+      setSql(q);
+      runSql(q);
+      return;
+    }
     const qualified = targetOwner ? `${targetOwner}.${t.name}` : t.name;
     const q = `SELECT * FROM ${qualified} FETCH FIRST ${limit} ROWS ONLY`;
     setSql(q);
@@ -322,7 +437,7 @@ export function DbScreen({
   async function onRemoveConn(name: string) {
     const ok = await confirm({
       title: `Remove “${name}”?`,
-      body: "Deletes the saved read-only Oracle connection credentials from the hub.",
+      body: "Deletes the saved read-only database connection credentials from the hub.",
       confirmText: "Remove",
       danger: true,
     });
@@ -350,7 +465,7 @@ export function DbScreen({
       text = JSON.stringify(objs, null, 2);
     } else {
       const esc = (v: unknown) => {
-        const s = v == null ? "" : String(v);
+        const s = formatCellValue(v);
         return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
       text = [
@@ -383,10 +498,10 @@ export function DbScreen({
               <span className="font-mono" style={{ color: "var(--text-primary)" }}>
                 {selectedConn}
               </span>
-              <Tag tone="neutral">read-only</Tag>
+              <Tag tone="neutral">{isMongo ? "MongoDB · read-only" : "Oracle · read-only"}</Tag>
             </>
           ) : (
-            <Tag tone="neutral">Oracle · read-only</Tag>
+            <Tag tone="neutral">Oracle & MongoDB · read-only</Tag>
           )
         }
         extra={
@@ -402,7 +517,7 @@ export function DbScreen({
         <EmptyState
           icon={<Database size={28} />}
           title="Database engine is stopped"
-          description="Start the read-only Oracle connector above to browse schemas and run SELECT / WITH queries."
+          description="Start the read-only database connector above to browse Oracle schemas / MongoDB databases and run read-only queries."
         />
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -458,6 +573,15 @@ export function DbScreen({
                             <span className="font-mono truncate text-[11.5px] font-medium">
                               {c.name}
                             </span>
+                            <span
+                              className="font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] shrink-0 rounded px-1 py-px"
+                              style={{
+                                background: "var(--bg-subtle)",
+                                color: c.db_type === "mongodb" ? "var(--led-green)" : "var(--text-muted)",
+                              }}
+                            >
+                              {c.db_type === "mongodb" ? "MONGO" : "ORA"}
+                            </span>
                             {c.active && (
                               <span
                                 className="text-[9px] font-semibold uppercase tracking-[0.04em] shrink-0"
@@ -468,7 +592,7 @@ export function DbScreen({
                             )}
                           </div>
                           <div className="truncate text-[10px]" style={{ color: "var(--text-muted)" }}>
-                            {c.host ?? "—"}:{c.port ?? 1521}
+                            {c.host ? `${c.host}:${c.port ?? (c.db_type === "mongodb" ? 27017 : 1521)}` : c.masked_uri ?? "—"}
                           </div>
                         </div>
                         <div
@@ -513,20 +637,22 @@ export function DbScreen({
                   className="inline-flex items-center gap-1 cursor-pointer"
                 >
                   {tablesOpen ? <ChevronDown size={11} style={{ color: "var(--text-muted)" }} /> : <ChevronRight size={11} style={{ color: "var(--text-muted)" }} />}
-                  <SectionLabel>Tables ({tables.length})</SectionLabel>
+                  <SectionLabel>
+                    {isMongo ? "Collections" : "Tables"} ({tables.length})
+                  </SectionLabel>
                 </button>
                 {explorerLoading && <Spinner size={10} />}
               </div>
 
               {schemas.length > 0 && (
                 <Select
-                  aria-label="Filter schema owner"
+                  aria-label={isMongo ? "Filter database" : "Filter schema owner"}
                   value={ownerFilter}
                   onChange={(e) => setOwnerFilter(e.target.value)}
                   className="mb-2 w-full shrink-0"
                   mono
                 >
-                  <option value="">All schemas</option>
+                  <option value="">{isMongo ? "All databases" : "All schemas"}</option>
                   {schemas.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -538,9 +664,9 @@ export function DbScreen({
               {tablesOpen && (
                 <>
                   <Input
-                    aria-label="Filter tables"
+                    aria-label={isMongo ? "Filter collections" : "Filter tables"}
                     prefixIcon={<Search size={11} />}
-                    placeholder="Filter tables…"
+                    placeholder={isMongo ? "Filter collections…" : "Filter tables…"}
                     value={tableFilter}
                     onChange={(e) => setTableFilter(e.target.value)}
                     className="mb-1.5 w-full shrink-0"
@@ -549,7 +675,11 @@ export function DbScreen({
                   <div className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-0.5">
                     {tables.filter((t) => !tableFilter.trim() || t.name.toLowerCase().includes(tableFilter.trim().toLowerCase())).length === 0 ? (
                       <div className="py-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
-                        {selectedConn ? "No matching tables." : "Select a connection."}
+                        {selectedConn
+                          ? isMongo
+                            ? "No matching collections."
+                            : "No matching tables."
+                          : "Select a connection."}
                       </div>
                     ) : (
                       tables
@@ -598,17 +728,35 @@ export function DbScreen({
 
           {/* Right Split Pane: SQL Editor (top) + Results Data Grid (bottom) */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {/* Top: SQL Editor with syntax highlighting, autocomplete & formatter */}
-            <div className="flex h-[38%] min-h-[160px] shrink-0 flex-col border-b" style={{ borderColor: "var(--border-hairline)" }}>
-              <SqlEditor
-                value={sql}
-                onChange={setSql}
-                onRun={(snippet) => runSql(snippet)}
-                onFormat={handleFormatSql}
-                tables={tables}
-                columnsByTable={columnsByTable}
-                onRequestTableColumns={requestTableColumns}
-              />
+            {/* Top: Visual MongoDB Builder or SQL/JSON Editor */}
+            <div className="flex h-[38%] min-h-[180px] shrink-0 flex-col border-b" style={{ borderColor: "var(--border-hairline)" }}>
+              {isMongo && mongoMode === "visual" ? (
+                <MongoVisualBuilder
+                  state={mongoVisual}
+                  onChange={setMongoVisual}
+                  collections={tables}
+                  fields={mongoActiveFields}
+                  database={ownerFilter.trim() || undefined}
+                  limit={limit}
+                  onSelectCollection={(name) => requestTableColumns(name)}
+                  onRun={runVisualMongo}
+                  onOpenRawJson={(generatedJson) => {
+                    setSql(generatedJson);
+                    setMongoMode("json");
+                  }}
+                />
+              ) : (
+                <SqlEditor
+                  value={sql}
+                  onChange={setSql}
+                  onRun={(snippet) => runSql(snippet)}
+                  onFormat={handleFormatSql}
+                  tables={tables}
+                  columnsByTable={columnsByTable}
+                  onRequestTableColumns={isMongo ? undefined : requestTableColumns}
+                  mode={isMongo ? "json" : "sql"}
+                />
+              )}
 
               {/* Compact query toolbar */}
               <div
@@ -621,25 +769,71 @@ export function DbScreen({
                     size="xs"
                     icon={<Play size={11} />}
                     loading={runningQuery}
-                    onClick={() => runSql()}
+                    onClick={() =>
+                      isMongo && mongoMode === "visual" ? runVisualMongo() : runSql()
+                    }
                   >
                     Run
                   </Button>
-                  <Kbd>Ctrl ↵</Kbd>
-                  <Button
-                    variant="default"
-                    size="xs"
-                    icon={<Wand2 size={11} />}
-                    disabled={!sql.trim()}
-                    onClick={handleFormatSql}
-                    title="Format Oracle SQL (Shift+Alt+F)"
-                  >
-                    Format
-                  </Button>
-                  <div className="hidden lg:flex items-center gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                    <Kbd>Ctrl Space</Kbd>
-                    <span>suggest</span>
-                  </div>
+                  {isMongo ? (
+                    <div
+                      className="inline-flex items-center rounded-[5px] border p-0.5"
+                      style={{ borderColor: "var(--border-hairline)", background: "var(--bg-canvas)" }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setMongoMode("visual")}
+                        className="rounded-[3px] px-2 py-0.5 text-[11px] font-medium cursor-pointer"
+                        style={{
+                          background: mongoMode === "visual" ? "var(--bg-active)" : "transparent",
+                          color: mongoMode === "visual" ? "var(--text-primary)" : "var(--text-muted)",
+                        }}
+                      >
+                        Visual
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (mongoMode === "visual") {
+                            const built = buildMongoQueryFromVisual(mongoVisual, {
+                              database: ownerFilter.trim() || undefined,
+                              limit,
+                              fields: mongoActiveFields,
+                            });
+                            setSql(built.json);
+                          }
+                          setMongoMode("json");
+                        }}
+                        className="rounded-[3px] px-2 py-0.5 text-[11px] font-medium cursor-pointer"
+                        style={{
+                          background: mongoMode === "json" ? "var(--bg-active)" : "transparent",
+                          color: mongoMode === "json" ? "var(--text-primary)" : "var(--text-muted)",
+                        }}
+                      >
+                        JSON
+                      </button>
+                    </div>
+                  ) : (
+                    <Kbd>Ctrl ↵</Kbd>
+                  )}
+                  {(!isMongo || mongoMode === "json") && (
+                    <Button
+                      variant="default"
+                      size="xs"
+                      icon={<Wand2 size={11} />}
+                      disabled={!sql.trim()}
+                      onClick={handleFormatSql}
+                      title={isMongo ? "Format JSON (Shift+Alt+F)" : "Format Oracle SQL (Shift+Alt+F)"}
+                    >
+                      Format
+                    </Button>
+                  )}
+                  {!isMongo && (
+                    <div className="hidden lg:flex items-center gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      <Kbd>Ctrl Space</Kbd>
+                      <span>suggest</span>
+                    </div>
+                  )}
                   <div className="ml-1 flex items-center gap-1.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
                     <span>Limit</span>
                     <Select
@@ -696,7 +890,11 @@ export function DbScreen({
                 <EmptyState
                   icon={<Layers size={22} />}
                   title="Ready to query"
-                  description="Pick a table from the left rail or run a SELECT statement with Ctrl+Enter."
+                  description={
+                    isMongo
+                      ? "Pick a collection from the left rail or run a JSON query (find / aggregate / count / distinct) with Ctrl+Enter."
+                      : "Pick a table from the left rail or run a SELECT statement with Ctrl+Enter."
+                  }
                 />
               ) : result.success === false ? (
                 <div className="p-4">
@@ -745,22 +943,25 @@ export function DbScreen({
                           >
                             {ri + 1}
                           </td>
-                          {row.map((cell, ci) => (
-                            <td
-                              key={ci}
-                              className="h-[27px] max-w-[360px] truncate whitespace-nowrap border-r px-2.5 tabular-nums"
-                              style={{ borderColor: "var(--border-hairline)" }}
-                              title={cell == null ? "NULL" : String(cell)}
-                            >
-                              {cell == null ? (
-                                <span className="italic" style={{ color: "var(--text-muted)" }}>
-                                  NULL
-                                </span>
-                              ) : (
-                                String(cell)
-                              )}
-                            </td>
-                          ))}
+                          {row.map((cell, ci) => {
+                            const formatted = cell == null ? "" : formatCellValue(cell);
+                            return (
+                              <td
+                                key={ci}
+                                className="h-[27px] max-w-[360px] truncate whitespace-nowrap border-r px-2.5 tabular-nums"
+                                style={{ borderColor: "var(--border-hairline)" }}
+                                title={cell == null ? "NULL" : formatted}
+                              >
+                                {cell == null ? (
+                                  <span className="italic" style={{ color: "var(--text-muted)" }}>
+                                    NULL
+                                  </span>
+                                ) : (
+                                  formatted
+                                )}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -800,36 +1001,96 @@ function SaveDbConnModal({
   onSaved: (name: string) => void;
 }) {
   const { toast } = useOverlay();
+  const [dbType, setDbType] = useState<"oracle" | "mongodb">("oracle");
+  const [mongoMode, setMongoMode] = useState<"host" | "uri">("host");
   const [name, setName] = useState("");
   const [host, setHost] = useState("");
   const [port, setPort] = useState("1521");
   const [serviceName, setServiceName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [connectionUri, setConnectionUri] = useState("");
+  const [authSource, setAuthSource] = useState("");
+  const [tls, setTls] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  function handleDbTypeChange(next: "oracle" | "mongodb") {
+    setDbType(next);
+    setErr(null);
+    if (next === "mongodb" && port === "1521") setPort("27017");
+    if (next === "oracle" && port === "27017") setPort("1521");
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !host.trim() || !serviceName.trim() || !username.trim()) {
-      setErr("Fill in name, host, service name, and username.");
+    if (!name.trim()) {
+      setErr("Enter a connection name.");
       return;
     }
+
+    if (dbType === "oracle") {
+      if (!host.trim() || !serviceName.trim() || !username.trim()) {
+        setErr("Fill in host, service name, and username.");
+        return;
+      }
+    } else if (mongoMode === "uri") {
+      if (!connectionUri.trim()) {
+        setErr("Enter a MongoDB connection URI (mongodb:// or mongodb+srv://).");
+        return;
+      }
+    } else if (!host.trim()) {
+      setErr("Enter a MongoDB host.");
+      return;
+    }
+
     setSaving(true);
     setErr(null);
     try {
-      const res = await dbSaveConnection({
-        name: name.trim(),
-        host: host.trim(),
-        port: Number(port) || 1521,
-        serviceName: serviceName.trim(),
-        username: username.trim(),
-        password,
-        setActive: true,
-        testNow: true,
-      });
+      const payload =
+        dbType === "mongodb"
+          ? mongoMode === "uri"
+            ? {
+                name: name.trim(),
+                dbType: "mongodb" as const,
+                connectionUri: connectionUri.trim(),
+                serviceName: serviceName.trim() || undefined,
+                setActive: true,
+                testNow: true,
+              }
+            : {
+                name: name.trim(),
+                dbType: "mongodb" as const,
+                host: host.trim(),
+                port: Number(port) || 27017,
+                serviceName: serviceName.trim() || undefined,
+                username: username.trim() || undefined,
+                password: password || undefined,
+                authSource: authSource.trim() || undefined,
+                tls,
+                setActive: true,
+                testNow: true,
+              }
+          : {
+              name: name.trim(),
+              dbType: "oracle" as const,
+              host: host.trim(),
+              port: Number(port) || 1521,
+              serviceName: serviceName.trim(),
+              username: username.trim(),
+              password,
+              setActive: true,
+              testNow: true,
+            };
+
+      const res = await dbSaveConnection(payload);
+      if (res && res.saved === false) {
+        setErr(String(res.error ?? "Failed to save connection."));
+        return;
+      }
       toast.success(String(res?.message ?? `Saved ${name.trim()}`));
       setPassword("");
+      setConnectionUri("");
       onSaved(name.trim());
     } catch (error) {
       setErr(String(error));
@@ -842,7 +1103,7 @@ function SaveDbConnModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="New Oracle Connection (read-only)"
+      title={dbType === "mongodb" ? "New MongoDB Connection (read-only)" : "New Oracle Connection (read-only)"}
       width={460}
       footer={
         <>
@@ -856,29 +1117,122 @@ function SaveDbConnModal({
       <form onSubmit={handleSubmit} className="flex flex-col gap-3">
         {err && <InlineAlert tone="error" title={err} />}
         <div className="grid grid-cols-2 gap-3">
+          <Field label="Engine" htmlFor="db-type">
+            <Select
+              id="db-type"
+              value={dbType}
+              onChange={(e) => handleDbTypeChange(e.target.value as "oracle" | "mongodb")}
+            >
+              <option value="oracle">Oracle</option>
+              <option value="mongodb">MongoDB</option>
+            </Select>
+          </Field>
           <Field label="Connection name" htmlFor="db-name">
-            <Input id="db-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="prod-ro" mono />
-          </Field>
-          <Field label="Service name" htmlFor="db-svc">
-            <Input id="db-svc" value={serviceName} onChange={(e) => setServiceName(e.target.value)} placeholder="ORCLPDB1" mono />
-          </Field>
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Host" htmlFor="db-host" className="col-span-2">
-            <Input id="db-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="db.internal.local" mono />
-          </Field>
-          <Field label="Port" htmlFor="db-port">
-            <Input id="db-port" type="number" value={port} onChange={(e) => setPort(e.target.value)} mono />
+            <Input
+              id="db-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={dbType === "mongodb" ? "mongo-ro" : "prod-ro"}
+              mono
+            />
           </Field>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Username" htmlFor="db-user">
-            <Input id="db-user" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="ro_user" mono />
-          </Field>
-          <Field label="Password" htmlFor="db-pass">
-            <Input id="db-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
-          </Field>
-        </div>
+
+        {dbType === "mongodb" && (
+          <div className="flex items-center gap-2 text-[11.5px]">
+            <Button
+              type="button"
+              size="xs"
+              variant={mongoMode === "host" ? "primary" : "default"}
+              onClick={() => setMongoMode("host")}
+            >
+              Host & Port
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={mongoMode === "uri" ? "primary" : "default"}
+              onClick={() => setMongoMode("uri")}
+            >
+              Connection URI
+            </Button>
+          </div>
+        )}
+
+        {dbType === "mongodb" && mongoMode === "uri" ? (
+          <>
+            <Field label="Connection URI" htmlFor="db-uri">
+              <Input
+                id="db-uri"
+                type="password"
+                value={connectionUri}
+                onChange={(e) => setConnectionUri(e.target.value)}
+                placeholder="mongodb+srv://user:pass@cluster.example.net/db"
+                mono
+              />
+            </Field>
+            <Field label="Default database (optional)" htmlFor="db-svc">
+              <Input
+                id="db-svc"
+                value={serviceName}
+                onChange={(e) => setServiceName(e.target.value)}
+                placeholder="app_db"
+                mono
+              />
+            </Field>
+          </>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Host" htmlFor="db-host" className="col-span-2">
+                <Input
+                  id="db-host"
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder={dbType === "mongodb" ? "mongo.internal.local" : "db.internal.local"}
+                  mono
+                />
+              </Field>
+              <Field label="Port" htmlFor="db-port">
+                <Input id="db-port" type="number" value={port} onChange={(e) => setPort(e.target.value)} mono />
+              </Field>
+            </div>
+            <Field label={dbType === "mongodb" ? "Default database (optional)" : "Service name"} htmlFor="db-svc">
+              <Input
+                id="db-svc"
+                value={serviceName}
+                onChange={(e) => setServiceName(e.target.value)}
+                placeholder={dbType === "mongodb" ? "app_db" : "ORCLPDB1"}
+                mono
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={dbType === "mongodb" ? "Username (optional)" : "Username"} htmlFor="db-user">
+                <Input id="db-user" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="ro_user" mono />
+              </Field>
+              <Field label={dbType === "mongodb" ? "Password (optional)" : "Password"} htmlFor="db-pass">
+                <Input id="db-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+              </Field>
+            </div>
+            {dbType === "mongodb" && (
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <Field label="Auth source (optional)" htmlFor="db-auth-src">
+                  <Input
+                    id="db-auth-src"
+                    value={authSource}
+                    onChange={(e) => setAuthSource(e.target.value)}
+                    placeholder="admin"
+                    mono
+                  />
+                </Field>
+                <label className="flex h-[32px] items-center gap-2 text-[12px] cursor-pointer">
+                  <input type="checkbox" checked={tls} onChange={(e) => setTls(e.target.checked)} />
+                  <span>Use TLS/SSL</span>
+                </label>
+              </div>
+            )}
+          </>
+        )}
       </form>
     </Modal>
   );
